@@ -979,7 +979,7 @@ def parent_balance_lookup(request):
             remaining_daily = max(daily_limit - spent_today, Decimal("0.00"))
 
         activity = []
-        for order in CanteenOrder.objects.filter(student=student).order_by("-created_at")[:5]:
+        for order in CanteenOrder.objects.filter(student=student).order_by("-created_at")[:10]:
             activity.append(
                 (
                     order.created_at,
@@ -992,7 +992,7 @@ def parent_balance_lookup(request):
                     },
                 )
             )
-        for topup in WalletTopUp.objects.filter(student=student, status="SUCCESSFUL").order_by("-created_at")[:5]:
+        for topup in WalletTopUp.objects.filter(student=student, status="SUCCESSFUL").order_by("-created_at")[:10]:
             activity.append(
                 (
                     topup.created_at,
@@ -1005,7 +1005,7 @@ def parent_balance_lookup(request):
                     },
                 )
             )
-        for cash in BursarCashTopUp.objects.filter(student=student).order_by("-created_at")[:5]:
+        for cash in BursarCashTopUp.objects.filter(student=student).order_by("-created_at")[:10]:
             activity.append(
                 (
                     cash.created_at,
@@ -1042,7 +1042,7 @@ def parent_balance_lookup(request):
                 "parent_frozen": student.parent_frozen,
                 "spent_today": str(spent_today),
                 "remaining_daily_limit": str(remaining_daily),
-                "recent_activity": [item for _, item in activity[:5]],
+                "recent_activity": [item for _, item in activity[:10]],
             },
             status=200,
         )

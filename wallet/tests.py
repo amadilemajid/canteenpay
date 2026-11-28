@@ -1636,6 +1636,39 @@ class NextGenFintechEnhancementTests(TestCase):
         self.student_b.refresh_from_db()
         self.assertEqual(self.student_b.wallet_balance, Decimal("8000.00"))
 
+        # Django Admin querysets across School, Student, WalletTopUp, CanteenOrder, CanteenRefund, BursarCashTopUp
+        ord_a = CanteenOrder.objects.create(student=self.student_a, amount=Decimal("500.00"))
+        ord_b = CanteenOrder.objects.create(student=self.student_b, amount=Decimal("500.00"))
+        CanteenRefund.objects.create(order=ord_a, amount=Decimal("500.00"), reason="Test A")
+        CanteenRefund.objects.create(order=ord_b, amount=Decimal("500.00"), reason="Test B")
+        BursarCashTopUp.objects.create(student=self.student_a, amount=Decimal("1000.00"))
+        BursarCashTopUp.objects.create(student=self.student_b, amount=Decimal("1000.00"))
+        WalletTopUp.objects.create(student=self.student_a, payer_phone="256772111222", amount=Decimal("2000.00"), platform_fee=Decimal("500.00"))
+        WalletTopUp.objects.create(student=self.student_b, payer_phone="256752333444", amount=Decimal("2000.00"), platform_fee=Decimal("500.00"))
+
+        rf = RequestFactory()
+        req_a = rf.get("/admin/")
+        req_a.user = bursar_a
+        self.assertEqual(list(django_admin.site._registry[School].get_queryset(req_a)), [self.school_a])
+        self.assertEqual(list(django_admin.site._registry[Student].get_queryset(req_a)), [self.student_a])
+        self.assertEqual(django_admin.site._registry[CanteenOrder].get_queryset(req_a).count(), 1)
+        self.assertEqual(django_admin.site._registry[CanteenRefund].get_queryset(req_a).count(), 1)
+        self.assertEqual(django_admin.site._registry[BursarCashTopUp].get_queryset(req_a).count(), 1)
+        self.assertEqual(django_admin.site._registry[WalletTopUp].get_queryset(req_a).count(), 1)
+
+        # Parent mini-statement returns up to 10 recent activities
+        for idx in range(10):
+            CanteenOrder.objects.create(
+                student=self.student_a, amount=Decimal("500.00"), items_note=f"Snack {idx}"
+            )
+        bal10 = self.client.post(
+            "/api/parent/balance/",
+            data=json.dumps({"student_reg_no": "KMS-0001", "pin": "1234"}),
+            content_type="application/json",
+        )
+        self.assertEqual(bal10.status_code, 200)
+        self.assertEqual(len(bal10.json()["recent_activity"]), 10)
+
     def test_parent_controls_limit_freeze_and_pin_change(self):
         # 1. Parent sets daily limit to 2000, freezes card, and updates PIN to 2468
         res_set = self.client.post(

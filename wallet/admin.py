@@ -53,8 +53,33 @@ class StudentAdminForm(forms.ModelForm):
         return instance
 
 
+class _SchoolScopedAdminMixin:
+    """Restricts admin changelists and foreign-key choices to StaffProfile.school."""
+
+    school_filter_field = "school"
+
+    def get_queryset(self, request):
+        qs = super().get_queryset(request)
+        scoped_school = _user_scoped_school(request.user)
+        if scoped_school is not None:
+            return qs.filter(**{self.school_filter_field: scoped_school.pk})
+        return qs
+
+    def formfield_for_foreignkey(self, db_field, request, **kwargs):
+        scoped_school = _user_scoped_school(request.user)
+        if scoped_school is not None:
+            if db_field.name == "school":
+                kwargs["queryset"] = School.objects.filter(pk=scoped_school.pk)
+            elif db_field.name == "student":
+                kwargs["queryset"] = Student.objects.filter(school=scoped_school)
+            elif db_field.name == "order":
+                kwargs["queryset"] = CanteenOrder.objects.filter(student__school=scoped_school)
+        return super().formfield_for_foreignkey(db_field, request, **kwargs)
+
+
 @admin.register(School)
-class SchoolAdmin(admin.ModelAdmin):
+class SchoolAdmin(_SchoolScopedAdminMixin, admin.ModelAdmin):
+    school_filter_field = "pk"
     list_display = ("name", "code_prefix", "daily_spend_limit", "created_at")
     search_fields = ("name", "code_prefix")
 
@@ -69,7 +94,7 @@ class SchoolAdmin(admin.ModelAdmin):
 
 
 @admin.register(Student)
-class StudentAdmin(admin.ModelAdmin):
+class StudentAdmin(_SchoolScopedAdminMixin, admin.ModelAdmin):
     form = StudentAdminForm
     list_display = (
         "student_reg_no",
@@ -96,13 +121,6 @@ class StudentAdmin(admin.ModelAdmin):
             ),
         ]
         return custom_urls + urls
-
-    def get_queryset(self, request):
-        qs = super().get_queryset(request)
-        scoped_school = _user_scoped_school(request.user)
-        if scoped_school is not None:
-            return qs.filter(school=scoped_school)
-        return qs
 
     def import_csv(self, request):
         scoped_school = _user_scoped_school(request.user)
@@ -238,7 +256,8 @@ class StudentAdmin(admin.ModelAdmin):
 
 
 @admin.register(WalletTopUp)
-class WalletTopUpAdmin(admin.ModelAdmin):
+class WalletTopUpAdmin(_SchoolScopedAdminMixin, admin.ModelAdmin):
+    school_filter_field = "student__school"
     list_display = ("student", "amount", "platform_fee", "status", "created_at")
     list_filter = ("status",)
     readonly_fields = (
@@ -262,14 +281,16 @@ class WalletTopUpAdmin(admin.ModelAdmin):
 
 
 @admin.register(CanteenOrder)
-class CanteenOrderAdmin(admin.ModelAdmin):
+class CanteenOrderAdmin(_SchoolScopedAdminMixin, admin.ModelAdmin):
+    school_filter_field = "student__school"
     list_display = ("student", "amount", "items_note", "attendant", "created_at")
     search_fields = ("student__student_reg_no", "student__full_name", "attendant__username")
     readonly_fields = ("student", "attendant", "idempotency_key", "amount", "items_note", "created_at")
 
 
 @admin.register(CanteenRefund)
-class CanteenRefundAdmin(admin.ModelAdmin):
+class CanteenRefundAdmin(_SchoolScopedAdminMixin, admin.ModelAdmin):
+    school_filter_field = "order__student__school"
     list_display = ("order", "amount", "reason", "refunded_by", "created_at")
     readonly_fields = ("refunded_by", "created_at")
 
@@ -307,7 +328,8 @@ class CanteenRefundAdmin(admin.ModelAdmin):
 
 
 @admin.register(BursarCashTopUp)
-class BursarCashTopUpAdmin(admin.ModelAdmin):
+class BursarCashTopUpAdmin(_SchoolScopedAdminMixin, admin.ModelAdmin):
+    school_filter_field = "student__school"
     list_display = ("student", "amount", "receipt_note", "received_by", "created_at")
     search_fields = ("student__student_reg_no", "student__full_name", "receipt_note")
     readonly_fields = ("received_by", "created_at")

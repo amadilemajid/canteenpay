@@ -270,26 +270,27 @@
     <div id="studentBadge" class="student-badge" role="status" aria-live="polite"></div>
 
     <!-- Amount -->
-    <label for="amount">Pocket Money Amount (UGX)</label>
+    <label for="amountPreset">Pocket Money Amount (UGX)</label>
     <select id="amountPreset" onchange="onAmountPresetChange()">
-        <option value="">-- Choose common amount (or type below) --</option>
+        <option value="">-- Select pocket money amount --</option>
         <option value="5000">UGX 5,000</option>
         <option value="10000">UGX 10,000</option>
+        <option value="15000">UGX 15,000</option>
         <option value="20000">UGX 20,000</option>
+        <option value="25000">UGX 25,000</option>
         <option value="30000">UGX 30,000</option>
+        <option value="35000">UGX 35,000</option>
         <option value="50000">UGX 50,000</option>
+        <option value="75000">UGX 75,000</option>
         <option value="100000">UGX 100,000</option>
+        <option value="150000">UGX 150,000</option>
         <option value="200000">UGX 200,000</option>
-        <option value="__custom__">Other custom amount…</option>
+        <option value="__custom__">Other amount…</option>
     </select>
+    <!-- Shown only when "Other amount" is selected -->
     <input type="text" id="amount" inputmode="numeric" pattern="[0-9,]*"
-           placeholder="e.g. 20,000" autocomplete="off" oninput="onAmountInput()">
-    <div class="chip-row" aria-label="Quick top-up amounts">
-        <button type="button" class="chip-btn" onclick="quickPickAmount(5000)">UGX 5,000</button>
-        <button type="button" class="chip-btn" onclick="quickPickAmount(10000)">UGX 10,000</button>
-        <button type="button" class="chip-btn" onclick="quickPickAmount(20000)">UGX 20,000</button>
-        <button type="button" class="chip-btn" onclick="quickPickAmount(50000)">UGX 50,000</button>
-    </div>
+           placeholder="e.g. 45,000" autocomplete="off" oninput="onAmountInput()"
+           style="display:none; margin-top:6px;">
     <div class="field-error" id="amountErr"></div>
     <div class="input-hint">Minimum UGX 1,000 · Maximum UGX 10,000,000</div>
 
@@ -437,27 +438,44 @@ function validateUgPhone(raw) {
    AMOUNT FORMATTING
 ════════════════════════════════════════════════════════════════════════ */
 function rawAmount() {
+    const sel = document.getElementById("amountPreset");
+    if (sel && sel.value && sel.value !== "__custom__") {
+        return parseInt(sel.value, 10);
+    }
     const digits = document.getElementById("amount").value.replace(/\D/g, "");
     return digits ? parseInt(digits, 10) : NaN;
 }
 
 function syncAmountDropdown(amt) {
     const sel = document.getElementById("amountPreset");
+    const input = document.getElementById("amount");
     if (!sel) return;
     const strVal = isNaN(amt) || amt <= 0 ? "" : String(amt);
     const match = Array.from(sel.options).some(o => o.value === strVal);
-    sel.value = match ? strVal : (strVal ? "__custom__" : "");
+    if (match) {
+        sel.value = strVal;
+        input.style.display = "none";
+    } else if (strVal) {
+        sel.value = "__custom__";
+        input.style.display = "block";
+    } else {
+        sel.value = "";
+        input.style.display = "none";
+    }
 }
 
 function onAmountPresetChange() {
     const sel = document.getElementById("amountPreset");
     const input = document.getElementById("amount");
     if (!sel.value) {
+        input.style.display = "none";
         input.value = "";
     } else if (sel.value === "__custom__") {
+        input.style.display = "block";
         input.focus();
         return;
     } else {
+        input.style.display = "none";
         input.value = Number(sel.value).toLocaleString("en-UG");
     }
     validateAmountField();
@@ -580,6 +598,7 @@ function updateCostBreakdown() {
 const LAST_STUDENT_KEY = "canteenpay_last_student";
 
 function quickPickAmount(val) {
+    // Map to dropdown if possible, else show custom input
     const input = document.getElementById("amount");
     input.value = Number(val).toLocaleString("en-UG");
     syncAmountDropdown(Number(val));

@@ -1,0 +1,403 @@
+{% load static %}
+<!DOCTYPE html>
+<html lang="en" data-theme="dark">
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0">
+    <meta name="theme-color" id="metaThemeColor" content="#0f172a">
+    <meta name="mobile-web-app-capable" content="yes">
+    <meta name="apple-mobile-web-app-capable" content="yes">
+    <meta name="apple-mobile-web-app-status-bar-style" content="black-translucent">
+    <meta name="apple-mobile-web-app-title" content="CanteenPay">
+    {% block head_extra %}{% endblock %}
+    <title>{% block title %}CanteenPay Staff{% endblock %}</title>
+    <style>
+        /* ── Theme variables ── */
+        :root, [data-theme="dark"] {
+            --bg:           #111827;
+            --card:         #1f2937;
+            --text:         #f9fafb;
+            --label:        #d1d5db;
+            --muted:        #9ca3af;
+            --input-bg:     #374151;
+            --input-brd:    #374151;
+            --input-txt:    #ffffff;
+            --sidebar-bg:   #0f172a;
+            --sidebar-brd:  #1e3a5f;
+            --sidebar-txt:  #cbd5e1;
+            --sidebar-hover:#1e3a5f;
+            --sidebar-active:#10b981;
+            --sidebar-active-bg: rgba(16,185,129,0.12);
+            --bar-bg:       #0f172a;
+            --accent:       #10b981;
+            --btn-sec-bg:   #374151;
+            --btn-sec-txt:  #e5e7eb;
+            --btn-sec-brd:  #4b5563;
+            --btn-sec-hover:#4b5563;
+            --card-shadow:  0 4px 16px rgba(0,0,0,0.35);
+            --alert-ok-bg:  #065f46;
+            --alert-ok-txt: #a7f3d0;
+            --alert-err-bg: #7f1d1d;
+            --alert-err-txt:#fecaca;
+        }
+        [data-theme="light"] {
+            --bg:           #f3f4f6;
+            --card:         #ffffff;
+            --text:         #111827;
+            --label:        #374151;
+            --muted:        #6b7280;
+            --input-bg:     #f9fafb;
+            --input-brd:    #d1d5db;
+            --input-txt:    #111827;
+            --sidebar-bg:   #1e3a5f;
+            --sidebar-brd:  #1e40af;
+            --sidebar-txt:  #bfdbfe;
+            --sidebar-hover:#1d4ed8;
+            --sidebar-active:#10b981;
+            --sidebar-active-bg: rgba(16,185,129,0.18);
+            --bar-bg:       #0f172a;
+            --accent:       #10b981;
+            --btn-sec-bg:   #f3f4f6;
+            --btn-sec-txt:  #1f2937;
+            --btn-sec-brd:  #d1d5db;
+            --btn-sec-hover:#e5e7eb;
+            --card-shadow:  0 4px 14px rgba(0,0,0,0.08);
+            --alert-ok-bg:  #d1fae5;
+            --alert-ok-txt: #065f46;
+            --alert-err-bg: #fef2f2;
+            --alert-err-txt:#991b1b;
+        }
+
+        *, *::before, *::after { box-sizing: border-box; }
+
+        body {
+            font-family: system-ui, sans-serif;
+            background: var(--bg); color: var(--text);
+            margin: 0; padding: 0;
+            display: flex; flex-direction: column; min-height: 100vh;
+            transition: background 0.25s, color 0.25s;
+        }
+
+        /* ── Top bar (mobile hamburger + title) ── */
+        .topbar {
+            background: var(--bar-bg);
+            border-bottom: 2px solid var(--accent);
+            padding: 10px 16px;
+            display: flex;
+            align-items: center;
+            justify-content: space-between;
+            gap: 10px;
+            position: sticky; top: 0; z-index: 200;
+        }
+        .topbar-left { display: flex; align-items: center; gap: 10px; }
+        .hamburger {
+            display: none;
+            background: none; border: none; cursor: pointer;
+            padding: 4px; color: var(--accent); font-size: 1.4rem; line-height: 1;
+        }
+        .topbar-brand {
+            font-weight: 800; font-size: 1rem; color: var(--accent);
+            letter-spacing: 0.03em; white-space: nowrap;
+        }
+        .topbar-school {
+            font-size: 0.8rem; color: #93c5fd; font-weight: 600; white-space: nowrap;
+        }
+        .topbar-right { display: flex; align-items: center; gap: 8px; }
+        .shift-pill {
+            font-size: 0.75rem; font-weight: 700; color: #d1fae5;
+            background: #064e3b; border: 1px solid #10b981;
+            border-radius: 999px; padding: 4px 10px; white-space: nowrap;
+        }
+        .topbar-btn {
+            font-size: 0.75rem; color: #e5e7eb; background: #1e293b;
+            border: 1px solid #475569; border-radius: 5px; padding: 5px 9px;
+            cursor: pointer; font-weight: 700; white-space: nowrap;
+        }
+        .topbar-btn:hover { background: #334155; }
+        .topbar-btn.logout { color: #fca5a5; background: #3f1515; border-color: #7f1d1d; }
+        .topbar-btn.logout:hover { background: #7f1d1d; color: #fff; }
+
+        /* ── Layout shell ── */
+        .shell {
+            display: flex; flex: 1;
+        }
+
+        /* ── Sidebar ── */
+        .sidebar {
+            width: 220px; min-width: 220px;
+            background: var(--sidebar-bg);
+            border-right: 1px solid var(--sidebar-brd);
+            display: flex; flex-direction: column;
+            padding: 16px 0;
+            position: sticky; top: 48px; height: calc(100vh - 48px);
+            overflow-y: auto;
+            transition: transform 0.25s;
+            z-index: 150;
+        }
+        .sidebar-section-title {
+            font-size: 0.65rem; font-weight: 800; color: #475569;
+            text-transform: uppercase; letter-spacing: 0.08em;
+            padding: 10px 18px 4px;
+        }
+        .sidebar-link {
+            display: flex; align-items: center; gap: 10px;
+            padding: 10px 18px;
+            font-size: 0.88rem; font-weight: 600;
+            color: var(--sidebar-txt);
+            text-decoration: none;
+            border-left: 3px solid transparent;
+            transition: background 0.15s, color 0.15s, border-color 0.15s;
+            white-space: nowrap;
+        }
+        .sidebar-link:hover {
+            background: var(--sidebar-hover);
+            color: #fff;
+        }
+        .sidebar-link.active {
+            background: var(--sidebar-active-bg);
+            color: var(--sidebar-active);
+            border-left-color: var(--sidebar-active);
+        }
+        .sidebar-link .icon { font-size: 1.1rem; width: 20px; text-align: center; flex-shrink: 0; }
+        .sidebar-divider {
+            border: none; border-top: 1px solid var(--sidebar-brd);
+            margin: 10px 0;
+        }
+        .sidebar-footer {
+            margin-top: auto; padding: 12px 18px;
+            border-top: 1px solid var(--sidebar-brd);
+        }
+        .sidebar-user {
+            font-size: 0.78rem; color: var(--muted);
+            margin-bottom: 8px; line-height: 1.4;
+        }
+        .sidebar-user strong { display: block; color: var(--sidebar-txt); font-size: 0.84rem; }
+        .sidebar-logout-form button {
+            width: 100%; padding: 8px; background: #3f1515;
+            color: #fca5a5; border: 1px solid #7f1d1d;
+            border-radius: 6px; font-size: 0.8rem; font-weight: 700;
+            cursor: pointer; transition: background 0.15s;
+        }
+        .sidebar-logout-form button:hover { background: #7f1d1d; color: #fff; }
+
+        /* ── Sidebar overlay backdrop (mobile) ── */
+        .sidebar-backdrop {
+            display: none;
+            position: fixed; inset: 0; z-index: 140;
+            background: rgba(0,0,0,0.55);
+        }
+        .sidebar-backdrop.open { display: block; }
+
+        /* ── Main content area ── */
+        .main-content {
+            flex: 1; min-width: 0;
+            padding: 0;
+            overflow-x: hidden;
+        }
+
+        /* ── Toast notifications ── */
+        #toastContainer {
+            position: fixed; top: 60px; right: 16px; z-index: 9999;
+            display: flex; flex-direction: column; gap: 8px; pointer-events: none;
+        }
+        .toast {
+            padding: 11px 15px; border-radius: 8px;
+            font-size: 0.88rem; font-weight: 600; max-width: 320px;
+            box-shadow: 0 4px 16px rgba(0,0,0,0.28);
+            opacity: 0; transition: opacity 0.25s, transform 0.25s;
+            transform: translateX(40px); pointer-events: auto;
+        }
+        .toast.show { opacity: 1; transform: translateX(0); }
+        .toast-ok   { background: #d1fae5; color: #065f46; border-left: 4px solid #059669; }
+        .toast-err  { background: #fef2f2; color: #991b1b; border-left: 4px solid #ef4444; }
+        .toast-info { background: #eff6ff; color: #1e40af; border-left: 4px solid #3b82f6; }
+        .toast-warn { background: #fef3c7; color: #92400e; border-left: 4px solid #f59e0b; }
+
+        /* ── Mobile responsive ── */
+        @media (max-width: 768px) {
+            .hamburger { display: block; }
+            .sidebar {
+                position: fixed; left: 0; top: 0; height: 100vh;
+                transform: translateX(-100%);
+                z-index: 160; padding-top: 56px;
+            }
+            .sidebar.open { transform: translateX(0); }
+            .topbar-school { display: none; }
+        }
+        @media (min-width: 769px) {
+            .sidebar-backdrop { display: none !important; }
+        }
+
+        /* ── Shared form controls (pages can override) ── */
+        label { display: block; margin: 12px 0 4px; font-size: 0.9rem; color: var(--label); font-weight: 600; }
+        input, select {
+            width: 100%; padding: 12px; border-radius: 8px;
+            border: 1px solid var(--input-brd); background: var(--input-bg);
+            color: var(--input-txt); font-size: 1rem;
+        }
+        input:focus, select:focus { outline: 2px solid var(--accent); border-color: var(--accent); }
+        button {
+            width: 100%; padding: 14px; background: var(--accent); color: #fff;
+            font-weight: 700; border: none; border-radius: 8px;
+            font-size: 1.05rem; margin-top: 14px; cursor: pointer; transition: background 0.15s;
+        }
+        button:hover:not(:disabled) { background: #059669; }
+        button:disabled { opacity: 0.6; cursor: not-allowed; }
+        .btn-spinner {
+            display: inline-block; width: 16px; height: 16px;
+            border: 2px solid rgba(255,255,255,0.35); border-top-color: #fff;
+            border-radius: 50%; animation: spin 0.7s linear infinite;
+            vertical-align: middle; margin-right: 8px;
+        }
+        @keyframes spin { to { transform: rotate(360deg); } }
+    </style>
+    {% block extra_style %}{% endblock %}
+</head>
+<body>
+
+<div id="toastContainer"></div>
+
+<!-- ── Sidebar backdrop (mobile) ── -->
+<div class="sidebar-backdrop" id="sidebarBackdrop" onclick="closeSidebar()"></div>
+
+<!-- ── Top bar ── -->
+<div class="topbar">
+    <div class="topbar-left">
+        <button class="hamburger" id="hamburgerBtn" onclick="toggleSidebar()" aria-label="Open menu">☰</button>
+        <span class="topbar-brand">🏪 CanteenPay</span>
+        {% if scoped_school %}
+        <span class="topbar-school">{{ scoped_school.name }}</span>
+        {% endif %}
+    </div>
+    <div class="topbar-right">
+        {% block topbar_extra %}{% endblock %}
+        <button class="topbar-btn" id="themeToggle" onclick="toggleTheme()" title="Toggle dark / light mode">☀️ Light</button>
+        <form method="post" action="{% url 'staff_logout' %}" style="margin:0;">
+            {% csrf_token %}
+            <button type="submit" class="topbar-btn logout">⏏ Log Out</button>
+        </form>
+    </div>
+</div>
+
+<!-- ── Layout shell ── -->
+<div class="shell">
+
+    <!-- ── Sidebar ── -->
+    <nav class="sidebar" id="sidebar">
+        <span class="sidebar-section-title">Main</span>
+
+        <a href="{% url 'canteen_pos_page' %}"
+           class="sidebar-link {% block nav_pos %}{% endblock %}"
+           title="Canteen POS">
+            <span class="icon">🏪</span> POS Checkout
+        </a>
+
+        {% if request.user.staffprofile.role != 'CANTEEN' or request.user.is_superuser %}
+        <a href="{% url 'bursar_daily_report' %}"
+           class="sidebar-link {% block nav_report %}{% endblock %}"
+           title="Daily Report">
+            <span class="icon">📊</span> Daily Report
+        </a>
+
+        <a href="{% url 'wallet_cards_page' %}"
+           class="sidebar-link {% block nav_cards %}{% endblock %}"
+           title="Manage Cards">
+            <span class="icon">🪪</span> Manage Students
+        </a>
+
+        <a href="{% url 'bursar_import_students' %}"
+           class="sidebar-link {% block nav_import %}{% endblock %}"
+           title="Import Students">
+            <span class="icon">📥</span> Import Students
+        </a>
+        {% endif %}
+
+        <a href="{% url 'daily_topup_noticeboard' %}"
+           class="sidebar-link {% block nav_noticeboard %}{% endblock %}"
+           title="Top-Up Noticeboard">
+            <span class="icon">📋</span> Noticeboard
+        </a>
+
+        <hr class="sidebar-divider">
+        <span class="sidebar-section-title">Account</span>
+
+        <a href="{% url 'password_change' %}"
+           class="sidebar-link"
+           title="Change Password">
+            <span class="icon">🔑</span> Change Password
+        </a>
+
+        {% block sidebar_extra_links %}{% endblock %}
+
+        <div class="sidebar-footer">
+            <div class="sidebar-user">
+                <strong>{{ request.user.username }}</strong>
+                {% if request.user.staffprofile.role %}
+                    {{ request.user.staffprofile.get_role_display }}
+                {% endif %}
+            </div>
+            <form class="sidebar-logout-form" method="post" action="{% url 'staff_logout' %}">
+                {% csrf_token %}
+                <button type="submit">⏏ Log Out</button>
+            </form>
+        </div>
+    </nav>
+
+    <!-- ── Main content ── -->
+    <div class="main-content">
+        {% block content %}{% endblock %}
+    </div>
+
+</div><!-- /shell -->
+
+<script>
+/* ── Theme ── */
+const THEME_KEY = "canteenpay_theme";
+function applyTheme(dark) {
+    document.documentElement.setAttribute("data-theme", dark ? "dark" : "light");
+    const btn = document.getElementById("themeToggle");
+    if (btn) btn.textContent = dark ? "☀️ Light" : "🌙 Dark";
+    const metaTheme = document.getElementById("metaThemeColor");
+    if (metaTheme) metaTheme.setAttribute("content", dark ? "#0f172a" : "#ffffff");
+    try { localStorage.setItem(THEME_KEY, dark ? "dark" : "light"); } catch (_) {}
+}
+function toggleTheme() {
+    applyTheme(document.documentElement.getAttribute("data-theme") !== "light");
+}
+(function initTheme() {
+    let saved = null;
+    try { saved = localStorage.getItem(THEME_KEY); } catch (_) {}
+    applyTheme(saved !== "light");
+})();
+
+/* ── Sidebar toggle (mobile) ── */
+function toggleSidebar() {
+    const sidebar = document.getElementById("sidebar");
+    const backdrop = document.getElementById("sidebarBackdrop");
+    const isOpen = sidebar.classList.toggle("open");
+    backdrop.classList.toggle("open", isOpen);
+}
+function closeSidebar() {
+    document.getElementById("sidebar").classList.remove("open");
+    document.getElementById("sidebarBackdrop").classList.remove("open");
+}
+
+/* ── Toast helper ── */
+function showToast(message, type = "info", durationMs = 4000) {
+    const container = document.getElementById("toastContainer");
+    const toast = document.createElement("div");
+    toast.className = `toast toast-${type}`;
+    toast.textContent = message;
+    container.appendChild(toast);
+    requestAnimationFrame(() => {
+        requestAnimationFrame(() => toast.classList.add("show"));
+    });
+    setTimeout(() => {
+        toast.classList.remove("show");
+        setTimeout(() => toast.remove(), 300);
+    }, durationMs);
+}
+</script>
+{% block extra_script %}{% endblock %}
+</body>
+</html>

@@ -371,56 +371,59 @@
 
     <div id="studentInfo" class="info-card" role="status" aria-live="polite"></div>
 
-    <div class="label-row">
-        <label for="itemsNote">Items Bought (Standard Dropdown or Custom)</label>
-        <span id="itemsCounter" class="char-counter">0 / 255</span>
-    </div>
+    <label for="itemPreset">Item Bought <span style="font-weight:400;color:var(--muted);font-size:0.8rem;">(optional)</span></label>
     <select id="itemPreset" class="pos-select" onchange="onItemPresetChange()">
-        <option value="">-- Select standard canteen item (auto-fills price) --</option>
-        <option value="Rolex" data-price="2000">Rolex — UGX 2,000</option>
-        <option value="Chapati" data-price="1000">Chapati — UGX 1,000</option>
-        <option value="Soda (300ml)" data-price="2000">Soda (300ml) — UGX 2,000</option>
-        <option value="Mandazi (Pair)" data-price="1000">Mandazi (Pair) — UGX 1,000</option>
-        <option value="Mandazi (Single)" data-price="500">Mandazi (Single) — UGX 500</option>
-        <option value="Tea / Porridge" data-price="1000">Tea / Porridge — UGX 1,000</option>
-        <option value="Bottled Water" data-price="1000">Bottled Water — UGX 1,000</option>
-        <option value="Snacks / Biscuits" data-price="1500">Snacks / Biscuits — UGX 1,500</option>
-        <option value="Lunch / Hot Meal" data-price="5000">Lunch / Hot Meal — UGX 5,000</option>
-        <option value="__custom__">Other / Multiple Items (type below)…</option>
+        <option value="">-- Select canteen item (optional) --</option>
+        <option value="Chapati">Chapati</option>
+        <option value="Rolex">Rolex</option>
+        <option value="Mandazi (Single)">Mandazi (Single)</option>
+        <option value="Mandazi (Pair)">Mandazi (Pair)</option>
+        <option value="Tea / Porridge">Tea / Porridge</option>
+        <option value="Soda (300ml)">Soda (300ml)</option>
+        <option value="Bottled Water">Bottled Water</option>
+        <option value="Groundnuts / Peanuts">Groundnuts / Peanuts</option>
+        <option value="Snacks / Biscuits">Snacks / Biscuits</option>
+        <option value="Samosa">Samosa</option>
+        <option value="Cassava / Matooke">Cassava / Matooke</option>
+        <option value="Rice &amp; Beans">Rice &amp; Beans</option>
+        <option value="Posho &amp; Beans">Posho &amp; Beans</option>
+        <option value="Lunch / Hot Meal">Lunch / Hot Meal</option>
+        <option value="Bread / Toast">Bread / Toast</option>
+        <option value="Juice (Packet)">Juice (Packet)</option>
+        <option value="Doughnut">Doughnut</option>
+        <option value="Cake Slice">Cake Slice</option>
+        <option value="Sweets / Candy">Sweets / Candy</option>
+        <option value="Milk">Milk</option>
+        <option value="__custom__">Other / Custom item…</option>
     </select>
-    <input type="text" id="itemsNote" maxlength="255" placeholder="e.g. Chapati + Soda" autocomplete="off">
-    <div class="chip-row" aria-label="Quick items">
-        <button type="button" class="chip-btn" onclick="quickAddItem('Chapati')">+ Chapati</button>
-        <button type="button" class="chip-btn" onclick="quickAddItem('Soda')">+ Soda</button>
-        <button type="button" class="chip-btn" onclick="quickAddItem('Mandazi')">+ Mandazi</button>
-        <button type="button" class="chip-btn" onclick="quickAddItem('Rolex')">+ Rolex</button>
-        <button type="button" class="chip-btn" onclick="quickAddItem('Tea')">+ Tea</button>
-        <button type="button" class="chip-btn" onclick="quickAddItem('Water')">+ Water</button>
-    </div>
+    <!-- Shown only when "Other / Custom" is selected -->
+    <input type="text" id="itemsNote" maxlength="255"
+           placeholder="Describe item (e.g. Chapati + Soda)"
+           autocomplete="off"
+           style="display:none; margin-top:6px;">
+    <span id="itemsCounter" class="char-counter" style="display:none;float:right;font-size:0.75rem;color:var(--muted);">0 / 255</span>
 
-    <label for="orderAmount">Purchase Amount (UGX)</label>
+    <label for="amountPreset">Purchase Amount (UGX)</label>
     <select id="amountPreset" class="pos-select" onchange="onAmountPresetChange()">
-        <option value="">-- Quick amount dropdown (or type below) --</option>
+        <option value="">-- Select amount --</option>
         <option value="500">UGX 500</option>
         <option value="1000">UGX 1,000</option>
         <option value="1500">UGX 1,500</option>
         <option value="2000">UGX 2,000</option>
         <option value="2500">UGX 2,500</option>
         <option value="3000">UGX 3,000</option>
+        <option value="3500">UGX 3,500</option>
+        <option value="4000">UGX 4,000</option>
         <option value="5000">UGX 5,000</option>
+        <option value="7500">UGX 7,500</option>
         <option value="10000">UGX 10,000</option>
-        <option value="__custom__">Other custom amount…</option>
+        <option value="15000">UGX 15,000</option>
+        <option value="__custom__">Other amount…</option>
     </select>
-    <!-- inputmode="numeric" opens the numeric keypad directly on Android; text allows live comma formatting -->
+    <!-- Shown only when "Other amount" is selected -->
     <input type="text" id="orderAmount" placeholder="e.g. 2,500"
-           inputmode="numeric" pattern="[0-9,]*" autocomplete="off">
-    <div class="chip-row" aria-label="Quick amounts">
-        <button type="button" class="chip-btn" onclick="quickSetAmount(500)">500</button>
-        <button type="button" class="chip-btn" onclick="quickSetAmount(1000)">1,000</button>
-        <button type="button" class="chip-btn" onclick="quickSetAmount(2000)">2,000</button>
-        <button type="button" class="chip-btn" onclick="quickSetAmount(3000)">3,000</button>
-        <button type="button" class="chip-btn" onclick="quickSetAmount(5000)">5,000</button>
-    </div>
+           inputmode="numeric" pattern="[0-9,]*" autocomplete="off"
+           style="display:none; margin-top:6px;">
 
     <!-- Confirmation banner — shown as soon as student + amount are known -->
     <div id="confirmChargeBanner" class="confirm-banner" role="status" aria-live="polite"></div>
@@ -908,9 +911,24 @@
     /* ═══════════════════════════════════════════════════════════════════════
        Amount formatting & Confirm-charge banner
     ════════════════════════════════════════════════════════════════════════ */
+    // Read amount from the hidden text input (used when "Other" selected) or the select value
     function rawOrderAmount() {
+        const sel = document.getElementById("amountPreset");
+        if (sel && sel.value && sel.value !== "__custom__") {
+            return parseInt(sel.value, 10);
+        }
         const digits = orderAmount.value.replace(/\D/g, "");
         return digits ? parseInt(digits, 10) : NaN;
+    }
+
+    // Read item note from either the select or the custom text input
+    function getItemsNote() {
+        const sel = document.getElementById("itemPreset");
+        const customInput = document.getElementById("itemsNote");
+        if (!sel.value || sel.value === "__custom__") {
+            return customInput.value.trim();
+        }
+        return sel.value;
     }
 
     function formatOrderAmountInput() {
@@ -959,43 +977,52 @@
         if (!sel) return;
         const strVal = isNaN(numVal) || numVal <= 0 ? "" : String(numVal);
         const match = Array.from(sel.options).some(o => o.value === strVal);
-        sel.value = match ? strVal : (strVal ? "__custom__" : "");
+        if (match) {
+            sel.value = strVal;
+            orderAmount.style.display = "none";
+        } else if (strVal) {
+            sel.value = "__custom__";
+            orderAmount.style.display = "block";
+        } else {
+            sel.value = "";
+            orderAmount.style.display = "none";
+        }
     }
 
     function onItemPresetChange() {
         cancelAutoReset();
         const sel = document.getElementById("itemPreset");
-        const opt = sel.options[sel.selectedIndex];
-        if (!sel.value) return;
-        if (sel.value === "__custom__") {
-            itemsNote.focus();
+        const customInput = document.getElementById("itemsNote");
+        const counter     = document.getElementById("itemsCounter");
+        if (!sel.value || sel.value === "__custom__") {
+            // Show the free-text input for custom items
+            customInput.style.display = "block";
+            counter.style.display = "block";
+            customInput.focus();
             return;
         }
-        itemsNote.value = sel.value;
-        const len = itemsNote.value.length;
-        itemsCounter.textContent = `${len} / 255`;
-        itemsCounter.classList.toggle("warn", len >= 220);
-
-        const price = opt.getAttribute("data-price");
-        if (price) {
-            orderAmount.value = Number(price).toLocaleString("en-UG");
-            syncAmountDropdown(Number(price));
-            resetCheckoutKey();
-            updateConfirmChargeBanner();
-            document.getElementById("studentPin").focus();
-        }
+        // Store selected item name; hide custom text input
+        customInput.value = sel.value;
+        customInput.style.display = "none";
+        counter.style.display = "none";
+        // No price auto-fill — amount stays independent
+        document.getElementById("amountPreset").focus();
     }
 
     function onAmountPresetChange() {
         cancelAutoReset();
         const sel = document.getElementById("amountPreset");
+        const customInput = document.getElementById("orderAmount");
         if (!sel.value) {
-            orderAmount.value = "";
+            customInput.style.display = "none";
+            customInput.value = "";
         } else if (sel.value === "__custom__") {
-            orderAmount.focus();
+            customInput.style.display = "block";
+            customInput.focus();
             return;
         } else {
-            orderAmount.value = Number(sel.value).toLocaleString("en-UG");
+            customInput.style.display = "none";
+            customInput.value = Number(sel.value).toLocaleString("en-UG");
             document.getElementById("studentPin").focus();
         }
         resetCheckoutKey();
@@ -1004,8 +1031,19 @@
 
     orderAmount.addEventListener("input", () => {
         cancelAutoReset();
-        formatOrderAmountInput();
-        syncAmountDropdown(rawOrderAmount());
+        // Live comma-format when typing in "Other amount" custom field
+        const digits = orderAmount.value.replace(/\D/g, "");
+        const num = digits ? parseInt(digits, 10) : NaN;
+        if (!isNaN(num) && num > 0) {
+            const selStart = orderAmount.selectionStart || 0;
+            const beforeLen = orderAmount.value.length;
+            orderAmount.value = num.toLocaleString("en-UG");
+            const afterLen = orderAmount.value.length;
+            const nextPos = Math.max(0, selStart + (afterLen - beforeLen));
+            try { orderAmount.setSelectionRange(nextPos, nextPos); } catch (_) {}
+        } else {
+            orderAmount.value = "";
+        }
         resetCheckoutKey();
         updateConfirmChargeBanner();
     });
@@ -1017,28 +1055,38 @@
     });
     itemsNote.addEventListener("input", () => {
         const len = itemsNote.value.length;
-        itemsCounter.textContent = `${len} / 255`;
-        itemsCounter.classList.toggle("warn", len >= 220);
+        const counter = document.getElementById("itemsCounter");
+        counter.textContent = `${len} / 255`;
+        counter.classList.toggle("warn", len >= 220);
     });
 
     function quickSetAmount(val) {
+        // kept for any legacy references but no longer called from UI
         cancelAutoReset();
+        const sel = document.getElementById("amountPreset");
+        const match = Array.from(sel.options).some(o => o.value === String(val));
+        sel.value = match ? String(val) : "__custom__";
         orderAmount.value = Number(val).toLocaleString("en-UG");
-        syncAmountDropdown(Number(val));
+        orderAmount.style.display = match ? "none" : "block";
         resetCheckoutKey();
         updateConfirmChargeBanner();
         document.getElementById("studentPin").focus();
     }
 
     function quickAddItem(label) {
+        // kept for any legacy references but no longer called from UI
         cancelAutoReset();
-        const cur = itemsNote.value.trim();
+        const customInput = document.getElementById("itemsNote");
+        const sel = document.getElementById("itemPreset");
+        sel.value = "__custom__";
+        customInput.style.display = "block";
+        const cur = customInput.value.trim();
         const next = cur ? `${cur} + ${label}` : label;
         if (next.length <= 255) {
-            itemsNote.value = next;
-            const len = itemsNote.value.length;
-            itemsCounter.textContent = `${len} / 255`;
-            itemsCounter.classList.toggle("warn", len >= 220);
+            customInput.value = next;
+            const counter = document.getElementById("itemsCounter");
+            counter.style.display = "block";
+            counter.textContent = `${next.length} / 255`;
         }
     }
 
@@ -1155,11 +1203,12 @@
         cancelAutoReset();
         scannedId.value = "";
         orderAmount.value = "";
+        orderAmount.style.display = "none";
         itemsNote.value = "";
+        itemsNote.style.display = "none";
         document.getElementById("itemPreset").value = "";
         document.getElementById("amountPreset").value = "";
-        itemsCounter.textContent = "0 / 255";
-        itemsCounter.classList.remove("warn");
+        document.getElementById("itemsCounter").style.display = "none";
         document.getElementById("studentPin").value = "";
         document.getElementById("studentInfo").style.display = "none";
         alertBox.style.display = "none";
@@ -1274,7 +1323,7 @@
         const payload = {
             student_reg_no:  regNo,
             amount:          String(amtNum),
-            items_note:      itemsNote.value.trim(),
+            items_note:      getItemsNote(),
             pin:             pin,
             idempotency_key: pendingIdempotencyKey
         };
@@ -1316,16 +1365,17 @@
                         student_name: data.student_name || selectedStudent.name || regNo,
                         student_reg_no: data.student_reg_no || regNo,
                         amount: Number(data.amount || amtNum),
-                        items_note: data.items_note || itemsNote.value.trim(),
+                        items_note: data.items_note || getItemsNote(),
                         time: new Date().toLocaleTimeString([], { hour: "2-digit", minute: "2-digit", hour12: false }),
                     });
                 }
                 orderAmount.value = "";
+                orderAmount.style.display = "none";
                 itemsNote.value = "";
+                itemsNote.style.display = "none";
                 document.getElementById("itemPreset").value = "";
                 document.getElementById("amountPreset").value = "";
-                itemsCounter.textContent = "0 / 255";
-                itemsCounter.classList.remove("warn");
+                document.getElementById("itemsCounter").style.display = "none";
                 document.getElementById("studentPin").value = "";
                 resetCheckoutKey();
                 updateConfirmChargeBanner();

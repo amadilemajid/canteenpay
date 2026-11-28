@@ -1768,3 +1768,64 @@ class NextGenFintechEnhancementTests(TestCase):
         al_res = self.client.get("/.well-known/assetlinks.json")
         self.assertEqual(al_res.status_code, 200)
         self.assertEqual(al_res.json(), [])
+
+    @patch("wallet.aggregator_service.requests.post")
+    def test_sidebar_role_gating_and_parent_borne_fee_disclosure(self, mock_post):
+        from wallet.aggregator_service import compute_flw_processing_fee
+        from wallet.models import StaffProfile
+
+        # 1. Parent page & API compute 1.4% MoMo processing fee on top of UGX 500 platform fee
+        self.assertEqual(compute_flw_processing_fee(20000), 280)
+        parent_html = self.client.get("/").content.decode()
+        for snippet in ("computeFeeSummary", "MoMo processing fee (1.4%)", "You will be charged"):
+            self.assertIn(snippet, parent_html)
+
+        mock_post.return_value.json.return_value = {
+            "status": "success",
+            "meta": {"authorization": {"redirect": "https://pay.test/auth"}},
+        }
+        with override_settings(FLW_SECRET_KEY="FLWSECK-LIVE-999"):
+            res = self.client.post(
+                "/api/parent/topup/",
+                data=json.dumps({
+                    "student_reg_no": self.student_a.student_reg_no,
+                    "amount": "20000",
+                    "payer_phone": "0772111222",
+                }),
+                content_type="application/json",
+            )
+        self.assertEqual(res.status_code, 202)
+        body = res.json()
+        self.assertEqual(body["processing_fee"], 280)
+        self.assertEqual(body["platform_fee"], 500)
+        self.assertEqual(body["total_charged"], 20780)
+        posted_payload = mock_post.call_args.kwargs["json"]
+        self.assertEqual(posted_payload["amount"], 20780)
+        self.assertEqual(posted_payload["subaccounts"][0]["transaction_charge"], 500)
+
+        # 2. Sidebar role gating: CANTEEN sees POS + Noticeboard only; BURSAR sees all links
+        canteen_user = User.objects.create_user(
+            username="att_sidebar", password="StrongPassword123!", is_staff=True
+        )
+        StaffProfile.objects.create(user=canteen_user, school=self.school_a, role="CANTEEN")
+        self.client.login(username="att_sidebar", password="StrongPassword123!")
+        att_pos_html = self.client.get("/pos/").content.decode()
+        self.assertIn('id="sidebar"', att_pos_html)
+        self.assertIn("POS Checkout", att_pos_html)
+        self.assertIn("Noticeboard", att_pos_html)
+        self.assertNotIn("Daily Report", att_pos_html)
+        self.assertNotIn("Manage Students", att_pos_html)
+        self.assertNotIn("Import Students", att_pos_html)
+
+        bursar_user = User.objects.create_user(
+            username="bur_sidebar", password="StrongPassword123!", is_staff=True
+        )
+        StaffProfile.objects.create(user=bursar_user, school=self.school_a, role="BURSAR")
+        self.client.login(username="bur_sidebar", password="StrongPassword123!")
+        for url in ("/pos/", "/report/daily/", "/report/cards/", "/report/import-students/", "/report/noticeboard/"):
+            page = self.client.get(url)
+            self.assertEqual(page.status_code, 200, f"Expected 200 for {url}")
+            html = page.content.decode()
+            self.assertIn('id="sidebar"', html, f"Missing sidebar on {url}")
+            self.assertIn("Daily Report", html, f"Missing Daily Report nav on {url}")
+            self.assertIn("Manage Students", html, f"Missing Manage Students nav on {url}")

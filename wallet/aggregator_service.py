@@ -1,4 +1,5 @@
 import logging
+import math
 from datetime import timedelta
 from decimal import Decimal, InvalidOperation
 import requests
@@ -10,6 +11,13 @@ from .models import Student, WalletTopUp
 from .sms_service import send_topup_receipt_sms
 
 logger = logging.getLogger(__name__)
+
+FLW_UG_MOMO_FEE_RATE = Decimal("0.014")  # 1.4% Flutterwave Uganda MoMo processing fee
+
+
+def compute_flw_processing_fee(student_amount) -> int:
+    """Calculates the parent-borne 1.4% processing fee rounded up to whole UGX."""
+    return math.ceil(Decimal(str(student_amount)) * FLW_UG_MOMO_FEE_RATE)
 
 
 def _flw_v3_base_url() -> str:
@@ -27,11 +35,14 @@ def initiate_ug_mobile_money_split(
     student_name: str,
     parent_email: str = "parents@canteenpay.ug",
     redirect_url: str = "",
+    processing_fee: int = 0,
 ) -> dict:
     """
     Initiates a Uganda Mobile Money (MTN or Airtel) charge via Flutterwave
     and automatically routes `student_amount` straight to the school's bank
     subaccount while keeping `platform_fee` in your account.
+    When `processing_fee` is passed, the payer covers the gateway fee on top
+    so the school receives the full `student_amount`.
     """
     secret_key = (getattr(settings, "FLW_SECRET_KEY", "") or "").strip()
     upper_key = secret_key.upper()
@@ -45,7 +56,7 @@ def initiate_ug_mobile_money_split(
             "message": "Flutterwave API key is not configured on the server.",
         }
 
-    total_charge = student_amount + platform_fee
+    total_charge = student_amount + platform_fee + processing_fee
     network = "AIRTEL" if payer_phone.startswith(("25670", "25675", "25674")) else "MTN"
 
     url = f"{_flw_v3_base_url()}/charges?type=mobile_money_uganda"

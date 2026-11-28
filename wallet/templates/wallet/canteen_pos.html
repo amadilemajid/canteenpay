@@ -1,127 +1,36 @@
+{% extends "wallet/base_staff.html" %}
 {% load static %}
-<!DOCTYPE html>
-<html lang="en" data-theme="dark">
-<head>
-    <meta charset="UTF-8">
-    <meta name="viewport" content="width=device-width, initial-scale=1.0">
-    <meta name="theme-color" id="metaThemeColor" content="#0f172a">
-    <meta name="mobile-web-app-capable" content="yes">
-    <meta name="apple-mobile-web-app-capable" content="yes">
-    <meta name="apple-mobile-web-app-status-bar-style" content="black-translucent">
-    <meta name="apple-mobile-web-app-title" content="CanteenPay">
+{% block head_extra %}
     <link rel="manifest" href="{% url 'pos_manifest' %}">
     <link rel="icon" type="image/png" sizes="192x192" href="{% static 'wallet/icons/icon-192.png' %}">
     <link rel="apple-touch-icon" sizes="180x180" href="{% static 'wallet/icons/apple-touch-icon.png' %}">
-    <title>CanteenPay | Canteen Scanner POS</title>
     <script src="{% static 'wallet/js/html5-qrcode.min.js' %}"></script>
+{% endblock %}
+{% block title %}CanteenPay | Canteen Scanner POS{% endblock %}
+{% block nav_pos %}active{% endblock %}
+{% block topbar_extra %}
+    <div class="shift-pill" id="shiftSummary">🧾 Shift: UGX <span id="shiftTotal">{{ shift_total|default:0 }}</span> (<span id="shiftCount">{{ shift_count|default:0 }}</span>)</div>
+    <button id="installPwaBtn" type="button" onclick="installPosApp()">📲 Install App</button>
+{% endblock %}
+{% block extra_style %}
     <style>
-        /* ── Theme variables ── */
         :root, [data-theme="dark"] {
-            --bg:             #111827;
-            --card:           #1f2937;
-            --text:           #f9fafb;
-            --label:          #d1d5db;
-            --muted:          #9ca3af;
-            --input-bg:       #374151;
-            --input-brd:      #374151;
-            --input-txt:      #ffffff;
-            --bar-bg:         #0f172a;
-            --bar-attendant:  #a7f3d0;
-            --bar-att-span:   #6ee7b7;
-            --nav-bg:         #1e3a5f;
-            --nav-brd:        #1e40af;
-            --nav-txt:        #93c5fd;
             --status-bg:      #374151;
             --status-txt:     #9ca3af;
             --info-card-bg:   #374151;
-            --btn-sec-bg:     #374151;
-            --btn-sec-txt:    #e5e7eb;
-            --btn-sec-brd:    #4b5563;
-            --btn-sec-hover:  #4b5563;
             --results-bg:     #374151;
             --results-brd:    #4b5563;
             --results-sub:    #9ca3af;
-            --alert-ok-bg:    #065f46;
-            --alert-ok-txt:   #a7f3d0;
-            --alert-err-bg:   #7f1d1d;
-            --alert-err-txt:  #fecaca;
-            --card-shadow:    0 4px 16px rgba(0, 0, 0, 0.35);
         }
         [data-theme="light"] {
-            --bg:             #f3f4f6;
-            --card:           #ffffff;
-            --text:           #111827;
-            --label:          #374151;
-            --muted:          #6b7280;
-            --input-bg:       #f9fafb;
-            --input-brd:      #d1d5db;
-            --input-txt:      #111827;
-            --bar-bg:         #0f172a;
-            --bar-attendant:  #a7f3d0;
-            --bar-att-span:   #6ee7b7;
-            --nav-bg:         #1e3a5f;
-            --nav-brd:        #1e40af;
-            --nav-txt:        #93c5fd;
             --status-bg:      #e5e7eb;
             --status-txt:     #374151;
             --info-card-bg:   #ecfdf5;
-            --btn-sec-bg:     #f3f4f6;
-            --btn-sec-txt:    #1f2937;
-            --btn-sec-brd:    #d1d5db;
-            --btn-sec-hover:  #e5e7eb;
             --results-bg:     #f9fafb;
             --results-brd:    #e5e7eb;
             --results-sub:    #6b7280;
-            --alert-ok-bg:    #d1fae5;
-            --alert-ok-txt:   #065f46;
-            --alert-err-bg:   #fef2f2;
-            --alert-err-txt:  #991b1b;
-            --card-shadow:    0 4px 14px rgba(0, 0, 0, 0.08);
         }
 
-        /* ── Base ── */
-        *, *::before, *::after { box-sizing: border-box; }
-        body {
-            font-family: system-ui, sans-serif;
-            background: var(--bg); color: var(--text);
-            margin: 0; padding: 0;
-            transition: background 0.25s, color 0.25s;
-        }
-
-        /* ── Staff header bar ── */
-        .staff-bar {
-            background: var(--bar-bg);
-            border-bottom: 2px solid #10b981;
-            padding: 8px 16px;
-            display: flex;
-            align-items: center;
-            justify-content: space-between;
-            gap: 10px;
-            flex-wrap: wrap;
-        }
-        .staff-bar .attendant { font-size: 0.85rem; color: var(--bar-attendant); font-weight: 700; white-space: nowrap; }
-        .staff-bar .attendant span { color: var(--bar-att-span); }
-        .staff-bar nav { display: flex; gap: 6px; flex-wrap: wrap; align-items: center; }
-        .staff-bar nav a {
-            font-size: 0.78rem; color: var(--nav-txt); text-decoration: none;
-            padding: 4px 9px; border: 1px solid var(--nav-brd); border-radius: 5px;
-            background: var(--nav-bg); white-space: nowrap; transition: background 0.15s;
-        }
-        .staff-bar nav a:hover { background: #1d4ed8; color: #fff; }
-        .staff-bar .bar-actions { display: flex; gap: 6px; align-items: center; }
-        #themeToggle {
-            font-size: 0.78rem; color: #e5e7eb; background: #1e293b;
-            border: 1px solid #475569; border-radius: 5px; padding: 4px 9px;
-            cursor: pointer; font-weight: 700; width: auto; margin: 0; white-space: nowrap;
-        }
-        #themeToggle:hover { background: #334155; }
-        .staff-bar .logout-form button {
-            font-size: 0.78rem; color: #fca5a5; background: #3f1515;
-            border: 1px solid #7f1d1d; border-radius: 5px; padding: 4px 10px;
-            cursor: pointer; font-weight: 700; width: auto; margin: 0;
-            white-space: nowrap; transition: background 0.15s;
-        }
-        .staff-bar .logout-form button:hover { background: #7f1d1d; color: #fff; }
         #installPwaBtn {
             display: none; font-size: 0.78rem; color: #052e16; background: #10b981;
             border: none; border-radius: 5px; padding: 5px 10px;
@@ -142,13 +51,14 @@
         }
         #offlineQueueBar button {
             width: auto; margin: 0; padding: 4px 10px; font-size: 0.78rem;
-            border-radius: 6px; background: #2563eb; color: #fff;
+            border-radius: 6px; background: #2563eb; color: #fff; border: none; font-weight: 700; cursor: pointer;
         }
         #sessionBanner { background: #fef2f2; color: #991b1b; border-bottom: 1px solid #ef4444; cursor: pointer; }
 
         /* ── Main card ── */
+        .pos-page { padding: 16px; }
         .container {
-            max-width: 460px; margin: 16px auto;
+            max-width: 480px; margin: 0 auto 16px;
             background: var(--card); padding: 20px;
             border-radius: 12px; box-shadow: var(--card-shadow);
         }
@@ -178,14 +88,15 @@
         }
         #switchCameraBtn:hover:not(:disabled) { background: var(--btn-sec-hover); }
 
-        /* ── Form controls ── */
-        label { display: block; margin: 12px 0 4px; font-size: 0.9rem; color: var(--label); font-weight: 600; }
-        input {
-            width: 100%; padding: 12px; border-radius: 8px;
-            border: 1px solid var(--input-brd); background: var(--input-bg);
-            color: var(--input-txt); font-size: 1.1rem;
+        /* ── Form controls inside POS container ── */
+        .container input { font-size: 1.05rem; }
+        .container button {
+            width: 100%; padding: 14px; background: #10b981; color: #fff;
+            font-weight: 700; border: none; border-radius: 8px;
+            font-size: 1.05rem; margin-top: 16px; cursor: pointer; transition: background 0.15s;
         }
-        input:focus { outline: 2px solid #10b981; border-color: #10b981; }
+        .container button:hover:not(:disabled) { background: #059669; }
+        .container button:disabled { opacity: 0.6; cursor: not-allowed; }
         .label-row {
             display: flex; justify-content: space-between; align-items: baseline;
             margin: 12px 0 4px;
@@ -193,22 +104,6 @@
         .label-row label { margin: 0; }
         .char-counter { font-size: 0.78rem; color: var(--muted); font-weight: 600; }
         .char-counter.warn { color: #f59e0b; }
-
-        /* ── Buttons ── */
-        button {
-            width: 100%; padding: 14px; background: #10b981; color: #fff;
-            font-weight: 700; border: none; border-radius: 8px;
-            font-size: 1.1rem; margin-top: 16px; cursor: pointer; transition: background 0.15s;
-        }
-        button:hover:not(:disabled) { background: #059669; }
-        button:disabled { opacity: 0.6; cursor: not-allowed; }
-        .btn-spinner {
-            display: inline-block; width: 16px; height: 16px;
-            border: 2px solid rgba(255,255,255,0.35); border-top-color: #fff;
-            border-radius: 50%; animation: spin 0.7s linear infinite;
-            vertical-align: middle; margin-right: 8px;
-        }
-        @keyframes spin { to { transform: rotate(360deg); } }
 
         /* ── Clear / Next Student button ── */
         #clearBtn {
@@ -254,30 +149,7 @@
             font-weight: 800; text-align: center;
         }
 
-        /* ── Toast notifications ── */
-        #toastContainer {
-            position: fixed; top: 56px; right: 16px; z-index: 9999;
-            display: flex; flex-direction: column; gap: 8px; pointer-events: none;
-        }
-        .toast {
-            padding: 11px 15px; border-radius: 8px;
-            font-size: 0.88rem; font-weight: 600; max-width: 320px;
-            box-shadow: 0 4px 16px rgba(0,0,0,0.28);
-            opacity: 0; transition: opacity 0.25s, transform 0.25s;
-            transform: translateX(40px); pointer-events: auto;
-        }
-        .toast.show { opacity: 1; transform: translateX(0); }
-        .toast-ok   { background: #d1fae5; color: #065f46; border-left: 4px solid #059669; }
-        .toast-err  { background: #fef2f2; color: #991b1b; border-left: 4px solid #ef4444; }
-        .toast-info { background: #eff6ff; color: #1e40af; border-left: 4px solid #3b82f6; }
-        .toast-warn { background: #fef3c7; color: #92400e; border-left: 4px solid #f59e0b; }
-
-        /* ── Shift badge, camera actions, quick chips & recent sales feed ── */
-        .shift-pill {
-            font-size: 0.78rem; font-weight: 700; color: #d1fae5;
-            background: #064e3b; border: 1px solid #10b981;
-            border-radius: 999px; padding: 4px 10px; white-space: nowrap;
-        }
+        /* ── Camera actions & recent sales feed ── */
         .cam-actions { display: flex; gap: 8px; margin-top: 6px; }
         .cam-actions button {
             flex: 1; display: none; margin-top: 0; padding: 8px 10px;
@@ -287,14 +159,6 @@
         }
         .cam-actions button:hover:not(:disabled) { background: var(--btn-sec-hover); }
         #torchBtn.active { background: #f59e0b; color: #111827; border-color: #d97706; }
-        .chip-row { display: flex; gap: 6px; flex-wrap: wrap; margin-top: 6px; }
-        .chip-btn {
-            width: auto; margin: 0; padding: 5px 10px;
-            font-size: 0.78rem; font-weight: 700; border-radius: 999px;
-            background: var(--btn-sec-bg); color: var(--btn-sec-txt);
-            border: 1px solid var(--btn-sec-brd); cursor: pointer;
-        }
-        .chip-btn:hover { background: #10b981; color: #fff; border-color: #10b981; }
         .recent-card h3 { margin: 0 0 10px; font-size: 0.98rem; color: #10b981; display: flex; justify-content: space-between; align-items: center; }
         .recent-list { display: flex; flex-direction: column; gap: 8px; }
         .recent-row {
@@ -306,39 +170,14 @@
         .recent-row .meta { color: var(--muted); font-size: 0.76rem; margin-top: 2px; }
         .recent-row .amt  { font-weight: 800; color: #10b981; white-space: nowrap; font-family: monospace; font-size: 0.92rem; }
         select.pos-select {
-            width: 100%; padding: 11px 12px; border-radius: 8px; margin-bottom: 8px;
+            width: 100%; padding: 12px; border-radius: 8px; margin-bottom: 8px;
             border: 1px solid var(--input-brd); background: var(--input-bg);
             color: var(--input-txt); font-size: 0.98rem; font-weight: 600;
         }
         select.pos-select:focus { outline: 2px solid #10b981; border-color: #10b981; }
     </style>
-</head>
-<body>
-
-<!-- Toast container -->
-<div id="toastContainer"></div>
-
-<!-- ── Staff header bar ─────────────────────────────────────────────────── -->
-<div class="staff-bar">
-    <div style="display:flex; align-items:center; gap:8px; flex-wrap:wrap;">
-        <div class="attendant">🧑‍💼 Attendant: <span>{{ request.user.username }}</span>{% if scoped_school %} <span style="color:#93c5fd;">({{ scoped_school.code_prefix }})</span>{% endif %}</div>
-        <div class="shift-pill" id="shiftSummary">🧾 Shift: UGX <span id="shiftTotal">{{ shift_total|default:0 }}</span> (<span id="shiftCount">{{ shift_count|default:0 }}</span>)</div>
-    </div>
-    <nav>
-        <a href="{% url 'bursar_daily_report' %}">📊 Daily Report</a>
-        <a href="{% url 'daily_topup_noticeboard' %}">📋 Top-Up Board</a>
-        <a href="{% url 'wallet_cards_page' %}">🪪 Wallet Cards</a>
-        <a href="{% url 'password_change' %}">🔑 Password</a>
-        <button id="installPwaBtn" type="button" onclick="installPosApp()">📲 Install App</button>
-    </nav>
-    <div class="bar-actions">
-        <button id="themeToggle" type="button" onclick="toggleTheme()" title="Toggle dark / light mode">☀️ Light</button>
-        <form class="logout-form" method="post" action="{% url 'staff_logout' %}">
-            {% csrf_token %}
-            <button type="submit">⏏ Log Out</button>
-        </form>
-    </div>
-</div>
+{% endblock %}
+{% block content %}
 
 <!-- Offline & session banners -->
 <div id="offlineBanner" class="top-warn">⚠️ No internet connection — charges can be queued offline and synced when internet returns.</div>
@@ -349,6 +188,7 @@
 </div>
 <div id="sessionBanner" class="top-warn" onclick="window.location.reload()">⏳ Idle over 2 hours — session may have expired. Tap here to refresh.</div>
 
+<div class="pos-page">
 <!-- ── Main POS card ─────────────────────────────────────────────────────── -->
 <div class="container">
     {% csrf_token %}
@@ -448,54 +288,12 @@
     </h3>
     <div id="recentSalesList" class="recent-list"></div>
 </div>
+</div>
 
 {{ recent_orders_json|default:"[]"|json_script:"recentOrdersInit" }}
-
+{% endblock %}
+{% block extra_script %}
 <script>
-    /* ═══════════════════════════════════════════════════════════════════════
-       Theme — dark / light with shared localStorage preference
-    ════════════════════════════════════════════════════════════════════════ */
-    const THEME_KEY = "canteenpay_theme";
-
-    function applyTheme(dark) {
-        document.documentElement.setAttribute("data-theme", dark ? "dark" : "light");
-        const btn = document.getElementById("themeToggle");
-        if (btn) btn.textContent = dark ? "☀️ Light" : "🌙 Dark";
-        const metaTheme = document.getElementById("metaThemeColor");
-        if (metaTheme) metaTheme.setAttribute("content", dark ? "#0f172a" : "#ffffff");
-        try { localStorage.setItem(THEME_KEY, dark ? "dark" : "light"); } catch (_) {}
-    }
-
-    function toggleTheme() {
-        const isDark = document.documentElement.getAttribute("data-theme") !== "light";
-        applyTheme(!isDark);
-    }
-
-    (function initTheme() {
-        let saved = null;
-        try { saved = localStorage.getItem(THEME_KEY); } catch (_) {}
-        // Default POS to dark unless user explicitly chose light
-        applyTheme(saved !== "light");
-    })();
-
-    /* ═══════════════════════════════════════════════════════════════════════
-       Toast notification helper
-    ════════════════════════════════════════════════════════════════════════ */
-    function showToast(message, type = "info", durationMs = 4000) {
-        const container = document.getElementById("toastContainer");
-        const toast = document.createElement("div");
-        toast.className = `toast toast-${type}`;
-        toast.textContent = message;
-        container.appendChild(toast);
-        requestAnimationFrame(() => {
-            requestAnimationFrame(() => toast.classList.add("show"));
-        });
-        setTimeout(() => {
-            toast.classList.remove("show");
-            setTimeout(() => toast.remove(), 300);
-        }, durationMs);
-    }
-
     /* ═══════════════════════════════════════════════════════════════════════
        Offline, Queue Sync & Idle Session Detection
     ════════════════════════════════════════════════════════════════════════ */
@@ -1503,5 +1301,4 @@
         });
     }
 </script>
-</body>
-</html>
+{% endblock %}

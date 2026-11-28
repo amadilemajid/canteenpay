@@ -299,18 +299,18 @@
 
     <!-- Phone -->
     <label for="phone">Your Mobile Money Number (MTN or Airtel)</label>
-    <select id="networkSelect" onchange="onNetworkSelectChange()">
-        <option value="auto">Network: Auto-detect from phone number</option>
-        <option value="mtn">MTN Mobile Money (077 / 078 / 076 / 039)</option>
-        <option value="airtel">Airtel Money (070 / 075 / 074)</option>
-    </select>
     <input type="tel" id="phone" placeholder="e.g. 0772123456 or 0752123456"
            oninput="onPhoneInput()" autocomplete="tel">
     <div class="field-error" id="phoneErr"></div>
     <div class="input-hint">Uganda 10-digit (07XXXXXXXX) or international (256XXXXXXXXX)</div>
+    <select id="networkSelect" onchange="onNetworkSelectChange()" style="margin-top:8px;">
+        <option value="auto">Network: Auto-detect from phone number</option>
+        <option value="mtn">MTN Mobile Money (077 / 078 / 076 / 039)</option>
+        <option value="airtel">Airtel Money (070 / 075 / 074)</option>
+    </select>
 
     <!-- Pay button -->
-    <button id="payBtn" type="button" onclick="submitTopUp()">Send via Mobile Money (+UGX 500 Fee)</button>
+    <button id="payBtn" type="button" onclick="submitTopUp()">Send via Mobile Money</button>
 
     <!-- Trust badge -->
     <p style="margin:10px 0 0; text-align:center; font-size:0.82rem; color:var(--muted);">
@@ -558,20 +558,28 @@ function onPhoneInput() {
 /* ═══════════════════════════════════════════════════════════════════════
    NETWORK STYLE (button color based on detected network)
 ════════════════════════════════════════════════════════════════════════ */
+function computeFeeSummary(amt) {
+    const platformFee = 500;
+    const flwFee = Math.ceil(amt * 0.014);
+    return { platformFee, flwFee, totalCharged: amt + platformFee + flwFee };
+}
+
 function updateNetworkStyle() {
     const phone = document.getElementById("phone").value.replace(/[\s+\-]/g, "");
     const btn   = document.getElementById("payBtn");
     const amt   = rawAmount();
-    const feeText = isNaN(amt) || amt <= 0 ? "" : ` (+UGX 500 Fee)`;
+    const totalLabel = (!isNaN(amt) && amt > 0)
+        ? ` — UGX ${computeFeeSummary(amt).totalCharged.toLocaleString("en-UG")}`
+        : "";
     if (/^(0|256)?(70|75|74)/.test(phone)) {
         btn.style.background = "#e11d48"; btn.style.color = "#ffffff";
-        btn.textContent = `Send via Airtel Money${feeText}`;
+        btn.textContent = `Send via Airtel Money${totalLabel}`;
     } else if (/^(0|256)?(77|78|76|39)/.test(phone)) {
         btn.style.background = "#f59e0b"; btn.style.color = "#111827";
-        btn.textContent = `Send via MTN MoMo${feeText}`;
+        btn.textContent = `Send via MTN MoMo${totalLabel}`;
     } else {
         btn.style.background = "#059669"; btn.style.color = "#ffffff";
-        btn.textContent = `Send via Mobile Money${feeText || " (+UGX 500 Fee)"}`;
+        btn.textContent = `Send via Mobile Money${totalLabel}`;
     }
 }
 
@@ -582,13 +590,14 @@ function updateCostBreakdown() {
     const breakdown = document.getElementById("costBreakdown");
     const amt = rawAmount();
     if (isNaN(amt) || amt <= 0) { breakdown.style.display = "none"; return; }
-    const fee   = 500;
-    const total = amt + fee;
+    const { platformFee, flwFee, totalCharged } = computeFeeSummary(amt);
     breakdown.innerHTML =
-        `<strong>Cost Summary:</strong><br>` +
-        `Student Wallet: <strong>UGX ${amt.toLocaleString("en-UG")}</strong>` +
-        ` + Convenience Fee: <strong>UGX ${fee.toLocaleString("en-UG")}</strong>` +
-        ` = Total Deducted: <strong>UGX ${total.toLocaleString("en-UG")}</strong>`;
+        `<strong>Payment Summary:</strong><br>` +
+        `Student wallet: <strong>UGX ${amt.toLocaleString("en-UG")}</strong><br>` +
+        `Convenience fee: <strong>UGX ${platformFee.toLocaleString("en-UG")}</strong><br>` +
+        `MoMo processing fee (1.4%): <strong>UGX ${flwFee.toLocaleString("en-UG")}</strong><br>` +
+        `<strong>You will be charged: UGX ${totalCharged.toLocaleString("en-UG")}</strong><br>` +
+        `<small>Your child's wallet receives the full UGX ${amt.toLocaleString("en-UG")} ✅</small>`;
     breakdown.style.display = "block";
 }
 

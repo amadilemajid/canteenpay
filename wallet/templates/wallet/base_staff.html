@@ -228,6 +228,13 @@
             .sidebar-backdrop { display: none !important; }
         }
 
+        @media print {
+            .topbar, .sidebar, .sidebar-backdrop, #toastContainer { display: none !important; }
+            body { background: #fff !important; color: #111827 !important; display: block !important; }
+            .shell { display: block !important; }
+            .main-content { padding: 0 !important; overflow: visible !important; }
+        }
+
         /* ── Shared form controls (pages can override) ── */
         label { display: block; margin: 12px 0 4px; font-size: 0.9rem; color: var(--label); font-weight: 600; }
         input, select {
@@ -236,13 +243,13 @@
             color: var(--input-txt); font-size: 1rem;
         }
         input:focus, select:focus { outline: 2px solid var(--accent); border-color: var(--accent); }
-        button {
+        .btn-primary {
             width: 100%; padding: 14px; background: var(--accent); color: #fff;
             font-weight: 700; border: none; border-radius: 8px;
             font-size: 1.05rem; margin-top: 14px; cursor: pointer; transition: background 0.15s;
         }
-        button:hover:not(:disabled) { background: #059669; }
-        button:disabled { opacity: 0.6; cursor: not-allowed; }
+        .btn-primary:hover:not(:disabled) { background: #059669; }
+        .btn-primary:disabled { opacity: 0.6; cursor: not-allowed; }
         .btn-spinner {
             display: inline-block; width: 16px; height: 16px;
             border: 2px solid rgba(255,255,255,0.35); border-top-color: #fff;
@@ -292,7 +299,7 @@
             <span class="icon">🏪</span> POS Checkout
         </a>
 
-        {% if request.user.staffprofile.role != 'CANTEEN' or request.user.is_superuser %}
+        {% if request.user.staff_profile.role != 'CANTEEN' or request.user.is_superuser %}
         <a href="{% url 'bursar_daily_report' %}"
            class="sidebar-link {% block nav_report %}{% endblock %}"
            title="Daily Report">
@@ -332,8 +339,8 @@
         <div class="sidebar-footer">
             <div class="sidebar-user">
                 <strong>{{ request.user.username }}</strong>
-                {% if request.user.staffprofile.role %}
-                    {{ request.user.staffprofile.get_role_display }}
+                {% if request.user.staff_profile.role %}
+                    {{ request.user.staff_profile.get_role_display }}
                 {% endif %}
             </div>
             <form class="sidebar-logout-form" method="post" action="{% url 'staff_logout' %}">

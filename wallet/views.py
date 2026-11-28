@@ -27,6 +27,7 @@ from django.views.decorators.csrf import csrf_exempt, ensure_csrf_cookie
 from django.views.decorators.http import require_GET, require_POST
 
 from .aggregator_service import (
+    compute_flw_processing_fee,
     initiate_ug_mobile_money_split,
     reconcile_pending_topups,
     verify_and_credit_flw_topup,
@@ -457,6 +458,8 @@ def initiate_parent_topup(request):
         if phone_error:
             return JsonResponse({"error": phone_error}, status=400)
         platform_fee = Decimal("500.00")
+        processing_fee = compute_flw_processing_fee(amount)
+        total_charged = int(amount) + int(platform_fee) + processing_fee
         momo_ref_id = uuid.uuid4()
 
         topup = WalletTopUp.objects.create(
@@ -477,6 +480,7 @@ def initiate_parent_topup(request):
             school_subaccount_id=subaccount_id,
             student_name=student.full_name,
             redirect_url=return_url,
+            processing_fee=processing_fee,
         )
 
         if flw_res.get("status") == "success":
@@ -491,12 +495,16 @@ def initiate_parent_topup(request):
                     "message": (
                         f"Click the authorization button below to complete your "
                         f"UGX {int(amount):,} top-up for {student.school.name} "
-                        f"(+UGX {int(platform_fee)} fee)."
+                        f"(Total charge: UGX {total_charged:,} incl. UGX {int(platform_fee):,} "
+                        f"fee + UGX {processing_fee:,} MoMo processing)."
                     ),
                     "redirect_url": redirect_url,
                     "reference_id": str(momo_ref_id),
                     "student_name": student.full_name,
                     "school": student.school.name,
+                    "processing_fee": processing_fee,
+                    "platform_fee": int(platform_fee),
+                    "total_charged": total_charged,
                 },
                 status=202,
             )
@@ -908,7 +916,7 @@ def wallet_cards_page(request):
     return render(
         request,
         "wallet/wallet_cards.html",
-        {"pages": wallet_card_pages(students)},
+        {"pages": wallet_card_pages(students), "scoped_school": scoped_school},
     )
 
 
@@ -1699,6 +1707,7 @@ def daily_topup_noticeboard(request):
         request,
         "wallet/topup_noticeboard.html",
         {
+            "scoped_school": scoped_school,
             "report_date": report_date,
             "credited_students": credited_students,
         },

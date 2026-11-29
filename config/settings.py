@@ -161,6 +161,10 @@ FLW_SECRET_KEY = os.environ.get(
 )  # Replace with live key in production
 FLW_WEBHOOK_HASH = os.environ.get("FLW_WEBHOOK_HASH", "YOUR_SECRET_WEBHOOK_HASH")
 
+# Optional NIRA / Licensed Uganda eKYC Aggregator Credentials (populated post-incorporation)
+NIRA_API_URL = os.environ.get("NIRA_API_URL", "")
+NIRA_API_KEY = os.environ.get("NIRA_API_KEY", "")
+
 # HTTPS cookie & proxy hardening in production (skipped during manage.py test HTTP client runs)
 if not DEBUG and not (len(sys.argv) > 1 and sys.argv[1] == "test"):
     SESSION_COOKIE_SECURE = True

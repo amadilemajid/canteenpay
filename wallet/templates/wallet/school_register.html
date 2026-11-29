@@ -1,37 +1,9 @@
-<!DOCTYPE html>
-<html lang="en" data-theme="light">
-<head>
-    <meta charset="UTF-8">
-    <meta name="viewport" content="width=device-width, initial-scale=1.0">
-    <link rel="icon" href="data:,">
-    <title>CanteenPay Uganda | Register Your School</title>
+{% extends "wallet/_public_base.html" %}
+{% block title %}CanteenPay Uganda | School Onboarding Wizard{% endblock %}
+{% block nav_schools %}active{% endblock %}
+{% block extra_style %}
     <style>
-        :root {
-            --bg: #f4f6f8; --card: #ffffff; --text: #111827; --muted: #6b7280;
-            --border: #d1d5db; --input-bg: #ffffff; --input-txt: #111827;
-        }
-        [data-theme="dark"] {
-            --bg: #111827; --card: #1f2937; --text: #f9fafb; --muted: #9ca3af;
-            --border: #374151; --input-bg: #374151; --input-txt: #f9fafb;
-        }
-        *, *::before, *::after { box-sizing: border-box; }
-        body { font-family: system-ui, sans-serif; background: var(--bg); color: var(--text); margin: 0; padding: 20px; transition: background 0.2s, color 0.2s; }
-        .top-nav {
-            max-width: 500px; margin: 0 auto 14px;
-            display: flex; justify-content: space-between; align-items: center; gap: 8px; flex-wrap: wrap;
-        }
-        .nav-links { display: flex; gap: 6px; flex-wrap: wrap; }
-        .nav-links a {
-            font-size: 0.8rem; font-weight: 700; text-decoration: none;
-            padding: 6px 10px; border-radius: 7px; border: 1px solid var(--border);
-            color: var(--text); background: var(--card);
-        }
-        .nav-links a.active { background: #059669; color: #fff; border-color: #059669; }
-        #themeToggle {
-            padding: 6px 10px; border-radius: 7px; border: 1px solid var(--border);
-            background: var(--card); color: var(--text); cursor: pointer; font-size: 0.85rem; font-weight: 600;
-        }
-        .card { max-width: 500px; margin: 0 auto; background: var(--card); padding: 24px; border-radius: 12px; box-shadow: 0 4px 12px rgba(0,0,0,0.08); }
+        .card { max-width: 540px; margin: 0 auto; background: var(--card); padding: 24px; border-radius: 12px; box-shadow: 0 4px 12px rgba(0,0,0,0.08); }
         h2 { margin-top: 0; font-size: 1.35rem; }
         label { display: block; font-weight: 600; margin: 13px 0 5px; font-size: 0.9rem; }
         input, select, textarea {
@@ -39,9 +11,26 @@
             font-size: 0.98rem; background: var(--input-bg); color: var(--input-txt); font-family: inherit;
         }
         input:focus, select:focus, textarea:focus { outline: 2px solid #10b981; border-color: #10b981; }
-        button.submit-btn {
-            width: 100%; padding: 14px; margin-top: 18px; border: none; border-radius: 8px;
-            background: #059669; color: #fff; font-weight: 700; font-size: 1rem; cursor: pointer;
+        .stepper {
+            display: grid; grid-template-columns: repeat(3, 1fr); gap: 8px; margin: 16px 0 20px;
+        }
+        .step-pill {
+            padding: 8px 10px; border-radius: 8px; font-size: 0.78rem; font-weight: 700;
+            text-align: center; border: 1px solid var(--border); color: var(--muted); background: var(--input-bg);
+            cursor: pointer;
+        }
+        .step-pill.active { background: #059669; color: #fff; border-color: #059669; }
+        .step-pill.done { background: var(--badge-bg); color: var(--badge-txt); border-color: var(--badge-brd); }
+        .wizard-step { display: none; }
+        .wizard-step.active { display: block; }
+        .step-actions { display: flex; gap: 10px; margin-top: 18px; }
+        .btn-next, button.submit-btn {
+            flex: 1; padding: 13px; border: none; border-radius: 8px;
+            background: #059669; color: #fff; font-weight: 700; font-size: 0.98rem; cursor: pointer;
+        }
+        .btn-back {
+            padding: 13px 16px; border: 1px solid var(--border); border-radius: 8px;
+            background: var(--input-bg); color: var(--text); font-weight: 700; font-size: 0.92rem; cursor: pointer;
         }
         .ok-box {
             margin-bottom: 16px; padding: 14px; border-radius: 8px;
@@ -52,124 +41,249 @@
             background: #fef2f2; color: #991b1b; border: 1px solid #f87171; font-weight: 600;
         }
         .field-hint { font-size: 0.78rem; color: var(--muted); margin-top: 4px; }
-        .phone-row { display: flex; gap: 8px; align-items: stretch; }
-        .phone-row input { flex: 1; }
-        .otp-btn {
+        .inline-row { display: flex; gap: 8px; align-items: stretch; }
+        .inline-row input { flex: 1; }
+        .action-btn {
             padding: 0 14px; border: none; border-radius: 8px;
             background: #1e40af; color: #fff; font-weight: 700;
-            font-size: 0.85rem; cursor: pointer; white-space: nowrap;
+            font-size: 0.84rem; cursor: pointer; white-space: nowrap;
         }
-        .otp-btn:disabled { opacity: 0.6; cursor: not-allowed; }
-        .otp-status { font-size: 0.82rem; font-weight: 600; margin-top: 6px; display: none; }
+        .action-btn:disabled { opacity: 0.6; cursor: not-allowed; }
+        .verify-status { font-size: 0.82rem; font-weight: 600; margin-top: 6px; display: none; line-height: 1.4; }
+        .consent-box {
+            margin-top: 14px; padding: 12px; border-radius: 8px;
+            border: 1px solid var(--border); background: var(--badge-bg); color: var(--badge-txt);
+            display: flex; gap: 10px; align-items: flex-start; font-size: 0.83rem; line-height: 1.45;
+        }
+        .consent-box input[type="checkbox"] { width: auto; margin-top: 3px; flex-shrink: 0; }
     </style>
-</head>
-<body>
-<div class="top-nav">
-    <nav class="nav-links">
-        <a href="/">Send Money</a>
-        <a href="{% url 'parent_balance_page' %}">Check Balance</a>
-        <a href="{% url 'school_register_page' %}" class="active">Register School</a>
-        <a href="/policies/">Policies</a>
-    </nav>
-    <button type="button" id="themeToggle" onclick="toggleTheme()">🌙 Dark</button>
-</div>
-
+{% endblock %}
+{% block content %}
 <div class="card">
     <h2>Onboard Your School to CanteenPay</h2>
-    <p style="color:var(--muted); font-size:0.9rem;">
-        Headteachers, Bursars, and Directors: submit your school details to set up direct bank settlement, laminated QR wallet cards, and canteen POS access.
+    <p style="color:var(--muted); font-size:0.9rem; margin-bottom:10px;">
+        Headteachers, Bursars, and Directors: complete KYC Stage 1 in 3 quick steps to set up direct bank settlement and QR wallet cards.
     </p>
 
     {% if submitted_ref %}
     <div class="ok-box">
-        ✅ Application received (Ref <strong>{{ submitted_ref }}</strong>)! Our onboarding team will contact you within 24 hours to verify your school settlement account and issue staff logins.
+        ✅ Application received (Ref <strong>{{ submitted_ref }}</strong>)! Your phone OTP and KYC submission are recorded. Our team will email Stage 2 bank &amp; licence onboarding instructions within 24 hours.
     </div>
     {% endif %}
 
     {% if form_error %}
-    <div class="err-box">{{ form_error }}</div>
+    <div class="err-box" id="serverErrBox">{{ form_error }}</div>
     {% endif %}
+    <div class="err-box" id="clientErrBox" style="display:none;"></div>
 
-    <form method="post">
+    <div class="stepper" role="tablist" aria-label="Registration steps">
+        <div class="step-pill active" id="pill-1" onclick="goStep(1)">1. School &amp; MoES</div>
+        <div class="step-pill" id="pill-2" onclick="goStep(2)">2. Officer KYC &amp; NIN</div>
+        <div class="step-pill" id="pill-3" onclick="goStep(3)">3. SMS OTP &amp; Submit</div>
+    </div>
+
+    <form method="post" id="schoolRegForm">
         {% csrf_token %}
-        <label for="school_name">School Name</label>
-        <input type="text" id="school_name" name="school_name" value="{{ form_data.school_name|default:'' }}" placeholder="e.g. Aringa Secondary School" required>
 
-        <label for="school_type">School Type</label>
-        <select id="school_type" name="school_type" required>
-            {% for val, label in school_types %}
-            <option value="{{ val }}" {% if form_data.school_type == val %}selected{% endif %}>{{ label }}</option>
-            {% endfor %}
-        </select>
+        <!-- ── STEP 1: School Identity & Licensing ── -->
+        <div class="wizard-step active" id="step-1">
+            <label for="school_name">School Name</label>
+            <input type="text" id="school_name" name="school_name" value="{{ form_data.school_name|default:'' }}" placeholder="e.g. Aringa Secondary School" required>
 
-        <label for="moe_reg_no">Ministry of Education Reg. / EMIS No.</label>
-        <input type="text" id="moe_reg_no" name="moe_reg_no" value="{{ form_data.moe_reg_no|default:'' }}" placeholder="e.g. ME/22/1045 or EMIS-104523" required>
-        <div class="field-hint">Official MoES licence or EMIS registration number</div>
+            <label for="school_type">School Type</label>
+            <select id="school_type" name="school_type" required>
+                {% for val, label in school_types %}
+                <option value="{{ val }}" {% if form_data.school_type == val %}selected{% endif %}>{{ label }}</option>
+                {% endfor %}
+            </select>
 
-        <label for="district">District</label>
-        <select id="district" name="district" required>
-            <option value="">-- Select District --</option>
-            {% for d in districts %}
-            <option value="{{ d }}" {% if form_data.district == d %}selected{% endif %}>{{ d }}</option>
-            {% endfor %}
-        </select>
+            <label for="moe_reg_no">Ministry of Education Reg. / EMIS No.</label>
+            <input type="text" id="moe_reg_no" name="moe_reg_no" value="{{ form_data.moe_reg_no|default:'' }}" placeholder="e.g. ME/22/1045 or EMIS-104523" required>
+            <div class="field-hint">Official MoES licence or EMIS registration number</div>
 
-        <label for="approx_students">Estimated Student Population</label>
-        <select id="approx_students" name="approx_students" required>
-            {% for val, label in student_bands %}
-            <option value="{{ val }}" {% if form_data.approx_students == val %}selected{% endif %}>{{ label }}</option>
-            {% endfor %}
-        </select>
+            <label for="district">District</label>
+            <select id="district" name="district" required>
+                <option value="">-- Select District --</option>
+                {% for d in districts %}
+                <option value="{{ d }}" {% if form_data.district == d %}selected{% endif %}>{{ d }}</option>
+                {% endfor %}
+            </select>
 
-        <label for="contact_name">Authorized Contact Full Name</label>
-        <input type="text" id="contact_name" name="contact_name" value="{{ form_data.contact_name|default:'' }}" placeholder="e.g. Mr. Okello Moses" required>
+            <label for="approx_students">Estimated Student Population</label>
+            <select id="approx_students" name="approx_students" required>
+                {% for val, label in student_bands %}
+                <option value="{{ val }}" {% if form_data.approx_students == val %}selected{% endif %}>{{ label }}</option>
+                {% endfor %}
+            </select>
 
-        <label for="contact_role">Role at School</label>
-        <select id="contact_role" name="contact_role" required>
-            <option value="School Bursar" {% if form_data.contact_role == "School Bursar" %}selected{% endif %}>School Bursar</option>
-            <option value="Headteacher / Principal" {% if form_data.contact_role == "Headteacher / Principal" %}selected{% endif %}>Headteacher / Principal</option>
-            <option value="School Director" {% if form_data.contact_role == "School Director" %}selected{% endif %}>School Director</option>
-            <option value="Canteen Manager" {% if form_data.contact_role == "Canteen Manager" %}selected{% endif %}>Canteen Manager</option>
-        </select>
-
-        <label for="contact_nid">Contact Person Uganda National ID (NIN)</label>
-        <input type="text" id="contact_nid" name="contact_nid" value="{{ form_data.contact_nid|default:'' }}" placeholder="e.g. CM90012104ABCD" maxlength="20" required>
-        <div class="field-hint">14-character NIN for AML / school KYC verification</div>
-
-        <label for="contact_phone">Uganda Phone / WhatsApp Number (OTP Verified)</label>
-        <div class="phone-row">
-            <input type="tel" id="contact_phone" name="contact_phone" value="{{ form_data.contact_phone|default:'' }}" placeholder="e.g. 0772123456" required>
-            <button type="button" id="sendOtpBtn" class="otp-btn" onclick="sendRegistrationOtp()">Send SMS Code</button>
+            <div class="step-actions">
+                <button type="button" class="btn-next" onclick="nextFromStep(1)">Next: Officer KYC &amp; NIN →</button>
+            </div>
         </div>
-        <div id="otpStatus" class="otp-status"></div>
 
-        <label for="otp_code">6-Digit SMS Verification Code</label>
-        <input type="text" id="otp_code" name="otp_code" value="{{ form_data.otp_code|default:'' }}" placeholder="Enter 6-digit code from SMS" inputmode="numeric" maxlength="6" autocomplete="one-time-code" required>
+        <!-- ── STEP 2: Authorized Officer KYC, NIRA Check & PDPA Consent ── -->
+        <div class="wizard-step" id="step-2">
+            <label for="contact_name">Authorized Contact Full Name</label>
+            <input type="text" id="contact_name" name="contact_name" value="{{ form_data.contact_name|default:'' }}" placeholder="e.g. Mr. Okello Moses" required>
 
-        <label for="contact_email">Official Email (Optional — needed for Stage 2 bank setup link)</label>
-        <input type="email" id="contact_email" name="contact_email" value="{{ form_data.contact_email|default:'' }}" placeholder="e.g. bursar@school.ac.ug">
+            <label for="contact_role">Role at School</label>
+            <select id="contact_role" name="contact_role" required>
+                <option value="School Bursar" {% if form_data.contact_role == "School Bursar" %}selected{% endif %}>School Bursar</option>
+                <option value="Headteacher / Principal" {% if form_data.contact_role == "Headteacher / Principal" %}selected{% endif %}>Headteacher / Principal</option>
+                <option value="School Director" {% if form_data.contact_role == "School Director" %}selected{% endif %}>School Director</option>
+                <option value="Canteen Manager" {% if form_data.contact_role == "Canteen Manager" %}selected{% endif %}>Canteen Manager</option>
+            </select>
 
-        <label for="notes">Additional Notes (Optional)</label>
-        <textarea id="notes" name="notes" rows="3" placeholder="e.g. Looking to start next term with 450 boarding students.">{{ form_data.notes|default:'' }}</textarea>
+            <label for="contact_nid">Contact Person Uganda National ID (NIN)</label>
+            <div class="inline-row">
+                <input type="text" id="contact_nid" name="contact_nid" value="{{ form_data.contact_nid|default:'' }}" placeholder="e.g. CM90012104ABCD" maxlength="20" onblur="verifyNinCheck()" required>
+                <button type="button" id="verifyNinBtn" class="action-btn" onclick="verifyNinCheck()">Verify NIN</button>
+            </div>
+            <div class="field-hint">14-character Uganda NIN (CM/CF/PM/PF + birth year)</div>
+            <div id="ninStatus" class="verify-status"></div>
 
-        <button type="submit" class="submit-btn">Verify &amp; Submit School Partnership Request →</button>
+            <label class="consent-box">
+                <input type="checkbox" id="consent_accepted" name="consent_accepted" {% if form_data.consent_accepted %}checked{% endif %} required>
+                <span>
+                    I confirm I am authorized to register this school, and I consent to CanteenPay Uganda processing these KYC details (including NIN &amp; MoES registration) for AML/KYC verification under Uganda's <strong>Data Protection &amp; Privacy Act (2019)</strong> and <a href="{% url 'policies_page' %}" target="_blank" style="color:inherit;text-decoration:underline;">Terms &amp; Policies</a>.
+                </span>
+            </label>
+
+            <div class="step-actions">
+                <button type="button" class="btn-back" onclick="goStep(1)">← Back</button>
+                <button type="button" class="btn-next" onclick="nextFromStep(2)">Next: Phone OTP →</button>
+            </div>
+        </div>
+
+        <!-- ── STEP 3: Phone OTP Verification & Submission ── -->
+        <div class="wizard-step" id="step-3">
+            <label for="contact_phone">Uganda Phone / WhatsApp Number (OTP Verified)</label>
+            <div class="inline-row">
+                <input type="tel" id="contact_phone" name="contact_phone" value="{{ form_data.contact_phone|default:'' }}" placeholder="e.g. 0772123456" required>
+                <button type="button" id="sendOtpBtn" class="action-btn" onclick="sendRegistrationOtp()">Send SMS Code</button>
+            </div>
+            <div id="otpStatus" class="verify-status"></div>
+
+            <label for="otp_code">6-Digit SMS Verification Code</label>
+            <input type="text" id="otp_code" name="otp_code" value="{{ form_data.otp_code|default:'' }}" placeholder="Enter 6-digit code from SMS" inputmode="numeric" maxlength="6" autocomplete="one-time-code" required>
+
+            <label for="contact_email">Official Email (Recommended — receives Stage 2 bank setup link)</label>
+            <input type="email" id="contact_email" name="contact_email" value="{{ form_data.contact_email|default:'' }}" placeholder="e.g. bursar@school.ac.ug">
+
+            <label for="notes">Additional Notes (Optional)</label>
+            <textarea id="notes" name="notes" rows="3" placeholder="e.g. Looking to start next term with 450 boarding students.">{{ form_data.notes|default:'' }}</textarea>
+
+            <div class="step-actions">
+                <button type="button" class="btn-back" onclick="goStep(2)">← Back</button>
+                <button type="submit" class="submit-btn">Verify &amp; Submit Request →</button>
+            </div>
+        </div>
     </form>
 </div>
-
+{% endblock %}
+{% block extra_script %}
 <script>
-const THEME_KEY = "canteenpay_theme";
-function applyTheme(dark) {
-    document.documentElement.setAttribute("data-theme", dark ? "dark" : "light");
-    document.getElementById("themeToggle").textContent = dark ? "☀️ Light" : "🌙 Dark";
-    try { localStorage.setItem(THEME_KEY, dark ? "dark" : "light"); } catch (_) {}
+let currentStep = Number("{{ initial_step|default:1 }}") || 1;
+
+function showClientError(msg) {
+    const box = document.getElementById("clientErrBox");
+    if (!msg) { box.style.display = "none"; box.textContent = ""; return; }
+    box.textContent = msg;
+    box.style.display = "block";
 }
-function toggleTheme() { applyTheme(document.documentElement.getAttribute("data-theme") !== "dark"); }
-(function () {
-    let saved = null;
-    try { saved = localStorage.getItem(THEME_KEY); } catch (_) {}
-    const prefersDark = saved ? saved === "dark" : window.matchMedia("(prefers-color-scheme: dark)").matches;
-    applyTheme(prefersDark);
-})();
+
+function goStep(stepNum) {
+    showClientError("");
+    currentStep = stepNum;
+    [1, 2, 3].forEach((n) => {
+        document.getElementById(`step-${n}`).classList.toggle("active", n === stepNum);
+        const pill = document.getElementById(`pill-${n}`);
+        pill.classList.remove("active", "done");
+        if (n === stepNum) pill.classList.add("active");
+        else if (n < stepNum) pill.classList.add("done");
+    });
+}
+
+async function nextFromStep(stepNum) {
+    showClientError("");
+    if (stepNum === 1) {
+        const sName = document.getElementById("school_name").value.trim();
+        const moe = document.getElementById("moe_reg_no").value.trim();
+        const dist = document.getElementById("district").value.trim();
+        if (!sName || !dist || moe.length < 3) {
+            showClientError("Step 1: Enter school name, MoES registration/EMIS number, and district.");
+            return;
+        }
+        goStep(2);
+        return;
+    }
+    if (stepNum === 2) {
+        const cName = document.getElementById("contact_name").value.trim();
+        const nin = document.getElementById("contact_nid").value.trim();
+        const consent = document.getElementById("consent_accepted").checked;
+        if (!cName) {
+            showClientError("Step 2: Enter the authorized contact person's full name.");
+            return;
+        }
+        if (!nin) {
+            showClientError("Step 2: Enter the officer's 14-character Uganda National ID (NIN).");
+            return;
+        }
+        const okNin = await verifyNinCheck();
+        if (!okNin) return;
+        if (!consent) {
+            showClientError("Step 2: Please accept the PDPA Privacy & KYC Consent checkbox to continue.");
+            return;
+        }
+        goStep(3);
+    }
+}
+
+async function verifyNinCheck() {
+    const ninInput = document.getElementById("contact_nid");
+    const nameInput = document.getElementById("contact_name");
+    const statusEl = document.getElementById("ninStatus");
+    const btn = document.getElementById("verifyNinBtn");
+    const csrfEl = document.querySelector("[name=csrfmiddlewaretoken]");
+    const nin = ninInput.value.trim();
+
+    if (!nin) { statusEl.style.display = "none"; return false; }
+
+    statusEl.style.display = "block";
+    statusEl.style.color = "#2563eb";
+    statusEl.textContent = "⏳ Verifying NIN format & checking NIRA registry…";
+    btn.disabled = true;
+
+    try {
+        const res = await fetch("{% url 'verify_school_nin_api' %}", {
+            method: "POST",
+            headers: {
+                "Content-Type": "application/json",
+                "X-CSRFToken": csrfEl ? csrfEl.value : "",
+            },
+            body: JSON.stringify({
+                contact_nid: nin,
+                contact_name: nameInput.value.trim(),
+            }),
+        });
+        const data = await res.json();
+        if (res.ok && data.ok) {
+            ninInput.value = data.nin || nin.toUpperCase();
+            statusEl.style.color = data.verified ? "#059669" : "#d97706";
+            statusEl.textContent = (data.verified ? "✓ " : "ℹ️ ") + data.message;
+            return true;
+        }
+        statusEl.style.color = "#dc2626";
+        statusEl.textContent = `✗ ${data.message || data.error || "Invalid Uganda NIN."}`;
+        return false;
+    } catch (_) {
+        statusEl.style.color = "#dc2626";
+        statusEl.textContent = "Network error while checking NIN.";
+        return false;
+    } finally {
+        btn.disabled = false;
+    }
+}
 
 let otpCooldownTimer = null;
 async function sendRegistrationOtp() {
@@ -228,6 +342,7 @@ async function sendRegistrationOtp() {
         btn.textContent = "Send SMS Code";
     }
 }
+
+goStep(currentStep);
 </script>
-</body>
-</html>
+{% endblock %}

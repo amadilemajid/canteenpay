@@ -1284,6 +1284,7 @@ class CanteenPayProductionTests(TestCase):
                 "contact_nid": "CM90012104ABCD",
                 "contact_phone": "07712",
                 "otp_code": "123456",
+                "consent_accepted": "on",
             },
         )
         self.assertEqual(bad_reg.status_code, 200)
@@ -1313,6 +1314,7 @@ class CanteenPayProductionTests(TestCase):
                 "contact_nid": "CM90012104ABCD",
                 "contact_phone": "0772999888",
                 "contact_email": "bursar@yumbehigh.ug",
+                "consent_accepted": "on",
                 "otp_code": otp_sent,
             },
         )
@@ -1322,6 +1324,8 @@ class CanteenPayProductionTests(TestCase):
         self.assertEqual(req_obj.contact_phone, "256772999888")
         self.assertEqual(req_obj.moe_reg_no, "ME/22/9012")
         self.assertEqual(req_obj.contact_nid, "CM90012104ABCD")
+        self.assertEqual(req_obj.nin_verification_status, "FORMAT_VALID")
+        self.assertIsNotNone(req_obj.consent_accepted_at)
         self.assertTrue(req_obj.phone_verified)
 
         # 3. Password reset email flow
@@ -1848,15 +1852,63 @@ class NextGenFintechEnhancementTests(TestCase):
             self.assertEqual(page.status_code, 200, f"Expected 200 for {url}")
             html = page.content.decode()
             self.assertIn('id="sidebar"', html, f"Missing sidebar on {url}")
+            self.assertIn("sidebar-identity", html, f"Missing sidebar identity header on {url}")
+            self.assertIn(self.school_a.name, html, f"Missing school name in sidebar on {url}")
+            self.assertIn("School Bursar", html, f"Missing role display in sidebar on {url}")
             self.assertIn("Daily Report", html, f"Missing Daily Report nav on {url}")
             self.assertIn("Manage Students", html, f"Missing Manage Students nav on {url}")
+
+        # Public header & compliance pages
+        parent_nav_html = self.client.get("/").content.decode()
+        self.assertIn("Send Money", parent_nav_html)
+        self.assertIn("Check Balance", parent_nav_html)
+        self.assertIn("🏫 For Schools", parent_nav_html)
+        pol_html = self.client.get("/policies/").content.decode()
+        for snippet in ("NPSA 2020", "PDPA", "ROPA 2015", "FIA Standards"):
+            self.assertIn(snippet, pol_html)
 
     def test_school_kyc_otp_lockout_validation_and_admin_approval(self):
         from django.contrib.admin.sites import AdminSite
         from wallet.admin import SchoolOnboardingRequestAdmin
-        from wallet.models import School, SchoolOnboardingRequest
+        from wallet.models import AuditLog, School, SchoolOnboardingRequest
 
-        # 1. Missing MoE reg / invalid NIN / unverified OTP rejected
+        # 0. Wizard steps + NIN API (strict format check + pluggable NIRA live check)
+        reg_get = self.client.get("/schools/register/").content.decode()
+        for snippet in ('id="step-1"', 'id="step-2"', 'id="step-3"', "verifyNinCheck"):
+            self.assertIn(snippet, reg_get)
+
+        bad_nin_api = self.client.post(
+            "/api/schools/register/verify-nin/",
+            data=json.dumps({"contact_nid": "123", "contact_name": "Grace"}),
+            content_type="application/json",
+        )
+        self.assertEqual(bad_nin_api.status_code, 400)
+        self.assertEqual(bad_nin_api.json()["status"], "REJECTED")
+
+        fmt_nin_api = self.client.post(
+            "/api/schools/register/verify-nin/",
+            data=json.dumps({"contact_nid": "CM90012104ABCD", "contact_name": "Grace"}),
+            content_type="application/json",
+        )
+        self.assertEqual(fmt_nin_api.status_code, 200)
+        self.assertEqual(fmt_nin_api.json()["status"], "FORMAT_VALID")
+        self.assertFalse(fmt_nin_api.json()["verified"])
+
+        with override_settings(NIRA_API_URL="https://nira.example.ug/verify", NIRA_API_KEY="nira-secret"):
+            with patch("wallet.kyc_service.requests.post") as mock_nira_post:
+                mock_nira_post.return_value.ok = True
+                mock_nira_post.return_value.content = b'{"verified": true}'
+                mock_nira_post.return_value.json.return_value = {"verified": True}
+                live_nin = self.client.post(
+                    "/api/schools/register/verify-nin/",
+                    data=json.dumps({"contact_nid": "CM90012104ABCD", "contact_name": "Grace"}),
+                    content_type="application/json",
+                )
+        self.assertEqual(live_nin.status_code, 200)
+        self.assertEqual(live_nin.json()["status"], "NIRA_VERIFIED")
+        self.assertTrue(live_nin.json()["verified"])
+
+        # 1. Missing MoE reg / invalid NIN / missing PDPA consent rejected
         no_moe = self.client.post(
             "/schools/register/",
             {
@@ -1868,6 +1920,7 @@ class NextGenFintechEnhancementTests(TestCase):
                 "contact_name": "Grace",
                 "contact_role": "School Bursar",
                 "contact_nid": "CM90012104ABCD",
+                "consent_accepted": "on",
                 "contact_phone": "0772333444",
                 "otp_code": "123456",
             },
@@ -1885,11 +1938,29 @@ class NextGenFintechEnhancementTests(TestCase):
                 "contact_name": "Grace",
                 "contact_role": "School Bursar",
                 "contact_nid": "123",
+                "consent_accepted": "on",
                 "contact_phone": "0772333444",
                 "otp_code": "123456",
             },
         )
-        self.assertIn("national id", bad_nin.content.decode().lower())
+        self.assertIn("invalid uganda nin", bad_nin.content.decode().lower())
+
+        no_consent = self.client.post(
+            "/schools/register/",
+            {
+                "school_name": "Arua Academy",
+                "school_type": "PRIVATE",
+                "moe_reg_no": "ME/22/3333",
+                "district": "Arua",
+                "approx_students": "350",
+                "contact_name": "Grace",
+                "contact_role": "School Bursar",
+                "contact_nid": "CM90012104ABCD",
+                "contact_phone": "0772333444",
+                "otp_code": "123456",
+            },
+        )
+        self.assertIn("pdpa privacy", no_consent.content.decode().lower())
 
         # 2. Send OTP, enforce cooldown, enforce 3 wrong attempts lockout
         with patch("wallet.views.send_school_otp_sms") as mock_sms:
@@ -1920,6 +1991,7 @@ class NextGenFintechEnhancementTests(TestCase):
                     "contact_name": "Grace",
                     "contact_role": "School Bursar",
                     "contact_nid": "CM90012104ABCD",
+                    "consent_accepted": "on",
                     "contact_phone": "0772333444",
                     "otp_code": wrong_otp,
                 },
@@ -1938,6 +2010,7 @@ class NextGenFintechEnhancementTests(TestCase):
                 "contact_name": "Grace",
                 "contact_role": "School Bursar",
                 "contact_nid": "CM90012104ABCD",
+                "consent_accepted": "on",
                 "contact_phone": "0772333444",
                 "otp_code": real_otp,
             },
@@ -1945,7 +2018,7 @@ class NextGenFintechEnhancementTests(TestCase):
         self.assertIn("send sms code", stale_res.content.decode().lower())
         self.assertEqual(SchoolOnboardingRequest.objects.count(), 0)
 
-        # 4. Admin approval action creates School record and updates status to APPROVED
+        # 4. Admin approval action creates School record, records reviewer, and logs AuditLog
         req = SchoolOnboardingRequest.objects.create(
             school_name="Arua Academy",
             school_type="GOVERNMENT",
@@ -1953,14 +2026,19 @@ class NextGenFintechEnhancementTests(TestCase):
             district="Arua",
             contact_name="Grace",
             contact_nid="CM90012104ABCD",
+            nin_verification_status="FORMAT_VALID",
             contact_phone="256772333444",
             phone_verified=True,
         )
         ma = SchoolOnboardingRequestAdmin(SchoolOnboardingRequest, AdminSite())
         fake_req = self.client.request().wsgi_request
+        fake_req.user = User.objects.create_superuser("admin_kyc", "admin@canteenpay.ug", "StrongPass123!")
         fake_req._messages = []
         with patch.object(ma, "message_user"):
             ma.approve_and_create_school(fake_req, SchoolOnboardingRequest.objects.filter(pk=req.pk))
         req.refresh_from_db()
         self.assertEqual(req.status, "APPROVED")
+        self.assertEqual(req.reviewed_by, fake_req.user)
+        self.assertIsNotNone(req.reviewed_at)
         self.assertTrue(School.objects.filter(name="Arua Academy").exists())
+        self.assertTrue(AuditLog.objects.filter(action="KYC_APPROVED").exists())

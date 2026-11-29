@@ -35,7 +35,9 @@ from .aggregator_service import (
     verify_and_credit_flw_topup,
 )
 from .import_service import import_students_csv
+from .kyc_service import normalize_nin, verify_uganda_nin
 from .models import (
+    AuditLog,
     BursarCashTopUp,
     CanteenOrder,
     CanteenRefund,
@@ -67,6 +69,19 @@ def _client_ip(request) -> str:
     if xff:
         return xff.split(",")[0].strip() or "unknown"
     return (request.META.get("REMOTE_ADDR") or "").strip() or "unknown"
+
+
+def _log_audit(request, action: str, *, school=None, target_ref: str = "", details: str = ""):
+    """Records an immutable compliance audit entry without blocking primary flows."""
+    actor = request.user if getattr(request.user, "is_authenticated", False) else None
+    AuditLog.objects.create(
+        actor=actor,
+        school=school,
+        action=action,
+        target_ref=target_ref[:80],
+        details=details,
+        ip_address=_client_ip(request)[:64],
+    )
 
 
 def _user_scoped_school(user):
@@ -1156,6 +1171,13 @@ def parent_wallet_settings(request):
 
             if update_fields:
                 student.save(update_fields=update_fields)
+                _log_audit(
+                    request,
+                    "PARENT_SETTINGS_UPDATE",
+                    school=student.school,
+                    target_ref=student.student_reg_no,
+                    details=f"Updated fields: {', '.join(update_fields)}",
+                )
 
             today = timezone.localdate()
             spent_today = _student_net_spent_today(student, today)
@@ -1254,18 +1276,44 @@ def send_school_registration_otp(request):
     )
 
 
+@require_POST
+def verify_school_nin_api(request):
+    """Validates Uganda NIN format and queries NIRA gateway when configured."""
+    if _is_ip_rate_limited(request, "school_nin_ip"):
+        return JsonResponse(
+            {"error": "Too many NIN verification checks. Please wait a minute."},
+            status=429,
+        )
+    data = _parse_json_body(request)
+    raw_nin = (
+        str(data.get("contact_nid", ""))
+        if data is not None
+        else str(request.POST.get("contact_nid", ""))
+    ).strip()
+    full_name = (
+        str(data.get("contact_name", ""))
+        if data is not None
+        else str(request.POST.get("contact_name", ""))
+    ).strip()
+    result = verify_uganda_nin(raw_nin, full_name)
+    return JsonResponse(result, status=200 if result["ok"] else 400)
+
+
 @ensure_csrf_cookie
 @never_cache
 def school_register_page(request):
-    """Public school onboarding / partnership request form with KYC Stage 1 + SMS OTP."""
+    """Public multi-step school onboarding form with KYC Stage 1, NIRA NIN check, PDPA consent & SMS OTP."""
     submitted_ref = None
     form_error = None
     form_data = {}
+    initial_step = 1
     valid_school_types = {choice[0] for choice in SchoolOnboardingRequest.SCHOOL_TYPE_CHOICES}
 
     if request.method == "POST":
         raw_nid = (request.POST.get("contact_nid") or "").strip()
-        cleaned_nid = re.sub(r"[\s-]+", "", raw_nid).upper()[:30]
+        cleaned_nid = normalize_nin(raw_nid)[:30]
+        consent_raw = (request.POST.get("consent_accepted") or "").strip().lower()
+        consent_accepted = consent_raw in {"on", "true", "1", "yes"}
         form_data = {
             "school_name": (request.POST.get("school_name") or "").strip()[:150],
             "school_type": (request.POST.get("school_type") or "PRIVATE").strip().upper(),
@@ -1278,63 +1326,92 @@ def school_register_page(request):
             "contact_phone": (request.POST.get("contact_phone") or "").strip(),
             "contact_email": (request.POST.get("contact_email") or "").strip(),
             "otp_code": (request.POST.get("otp_code") or "").strip(),
+            "consent_accepted": consent_accepted,
             "notes": (request.POST.get("notes") or "").strip()[:1000],
         }
         normalized_phone, phone_err = _validate_ug_phone(form_data["contact_phone"])
-        if not form_data["school_name"] or not form_data["district"] or not form_data["contact_name"]:
-            form_error = "Please enter the school name, district, and contact person's name."
+        if not form_data["school_name"] or not form_data["district"]:
+            initial_step = 1
+            form_error = "Step 1: Please enter the school name and district."
         elif form_data["school_type"] not in valid_school_types:
-            form_error = "Please select a valid school type."
+            initial_step = 1
+            form_error = "Step 1: Please select a valid school type."
         elif not _MOE_REG_RE.fullmatch(form_data["moe_reg_no"]):
-            form_error = "Please enter your Ministry of Education registration / EMIS number (e.g. ME/22/1045)."
-        elif not _UG_NIN_RE.fullmatch(form_data["contact_nid"]):
-            form_error = "Please enter a valid Uganda National ID (NIN) for the authorized contact (e.g. CM90012104ABCD)."
-        elif phone_err:
-            form_error = phone_err
+            initial_step = 1
+            form_error = "Step 1: Please enter your Ministry of Education registration / EMIS number (e.g. ME/22/1045)."
+        elif not form_data["contact_name"]:
+            initial_step = 2
+            form_error = "Step 2: Please enter the authorized contact person's full name."
         else:
-            otp_key, cooldown_key = _school_otp_cache_keys(normalized_phone)
-            otp_record = cache.get(otp_key)
-            otp_code = form_data["otp_code"]
-            if not otp_record:
-                form_error = "Please verify your phone number: click 'Send SMS Code' and enter the 6-digit OTP."
-            elif otp_record.get("attempts", 0) >= SCHOOL_OTP_MAX_ATTEMPTS:
-                cache.delete(otp_key)
-                form_error = "Too many incorrect OTP attempts. Please request a new SMS code."
-            elif not (otp_code.isdigit() and len(otp_code) == 6 and check_password(otp_code, otp_record["otp_hash"])):
-                attempts = otp_record.get("attempts", 0) + 1
-                if attempts >= SCHOOL_OTP_MAX_ATTEMPTS:
-                    cache.delete(otp_key)
-                    form_error = "Too many incorrect OTP attempts. Please request a new SMS code."
-                else:
-                    otp_record["attempts"] = attempts
-                    cache.set(otp_key, otp_record, timeout=SCHOOL_OTP_TTL_SECONDS)
-                    form_error = (
-                        f"Incorrect 6-digit SMS verification code "
-                        f"({SCHOOL_OTP_MAX_ATTEMPTS - attempts} attempt(s) remaining)."
-                    )
+            nin_result = verify_uganda_nin(cleaned_nid, form_data["contact_name"])
+            if not nin_result["ok"]:
+                initial_step = 2
+                form_error = f"Step 2: {nin_result['message']}"
+            elif not consent_accepted:
+                initial_step = 2
+                form_error = "Step 2: Please accept the CanteenPay Uganda Terms, PDPA Privacy Notice & KYC verification consent."
+            elif phone_err:
+                initial_step = 3
+                form_error = f"Step 3: {phone_err}"
             else:
-                cache.delete(otp_key)
-                cache.delete(cooldown_key)
-                try:
-                    approx_num = max(1, int(form_data["approx_students"]))
-                except ValueError:
-                    approx_num = 300
-                req_obj = SchoolOnboardingRequest.objects.create(
-                    school_name=form_data["school_name"],
-                    school_type=form_data["school_type"],
-                    moe_reg_no=form_data["moe_reg_no"],
-                    district=form_data["district"],
-                    approx_students=approx_num,
-                    contact_name=form_data["contact_name"],
-                    contact_role=form_data["contact_role"],
-                    contact_nid=form_data["contact_nid"],
-                    contact_phone=normalized_phone,
-                    phone_verified=True,
-                    contact_email=form_data["contact_email"],
-                    notes=form_data["notes"],
-                )
-                submitted_ref = str(req_obj.id)[:8].upper()
-                form_data = {}
+                otp_key, cooldown_key = _school_otp_cache_keys(normalized_phone)
+                otp_record = cache.get(otp_key)
+                otp_code = form_data["otp_code"]
+                if not otp_record:
+                    initial_step = 3
+                    form_error = "Step 3: Please verify your phone number: click 'Send SMS Code' and enter the 6-digit OTP."
+                elif otp_record.get("attempts", 0) >= SCHOOL_OTP_MAX_ATTEMPTS:
+                    cache.delete(otp_key)
+                    initial_step = 3
+                    form_error = "Step 3: Too many incorrect OTP attempts. Please request a new SMS code."
+                elif not (otp_code.isdigit() and len(otp_code) == 6 and check_password(otp_code, otp_record["otp_hash"])):
+                    attempts = otp_record.get("attempts", 0) + 1
+                    initial_step = 3
+                    if attempts >= SCHOOL_OTP_MAX_ATTEMPTS:
+                        cache.delete(otp_key)
+                        form_error = "Step 3: Too many incorrect OTP attempts. Please request a new SMS code."
+                    else:
+                        otp_record["attempts"] = attempts
+                        cache.set(otp_key, otp_record, timeout=SCHOOL_OTP_TTL_SECONDS)
+                        form_error = (
+                            f"Step 3: Incorrect 6-digit SMS verification code "
+                            f"({SCHOOL_OTP_MAX_ATTEMPTS - attempts} attempt(s) remaining)."
+                        )
+                else:
+                    cache.delete(otp_key)
+                    cache.delete(cooldown_key)
+                    try:
+                        approx_num = max(1, int(form_data["approx_students"]))
+                    except ValueError:
+                        approx_num = 300
+                    req_obj = SchoolOnboardingRequest.objects.create(
+                        school_name=form_data["school_name"],
+                        school_type=form_data["school_type"],
+                        moe_reg_no=form_data["moe_reg_no"],
+                        district=form_data["district"],
+                        approx_students=approx_num,
+                        contact_name=form_data["contact_name"],
+                        contact_role=form_data["contact_role"],
+                        contact_nid=nin_result["nin"],
+                        nin_verification_status=nin_result["status"],
+                        contact_phone=normalized_phone,
+                        phone_verified=True,
+                        contact_email=form_data["contact_email"],
+                        consent_accepted_at=timezone.now(),
+                        consent_version="2026-v1",
+                        notes=form_data["notes"],
+                    )
+                    submitted_ref = str(req_obj.id)[:8].upper()
+                    _log_audit(
+                        request,
+                        "KYC_SUBMITTED",
+                        target_ref=submitted_ref,
+                        details=(
+                            f"School: {req_obj.school_name}, MoE: {req_obj.moe_reg_no}, "
+                            f"NIN status: {req_obj.nin_verification_status}"
+                        ),
+                    )
+                    form_data = {}
 
     return render(
         request,
@@ -1346,6 +1423,7 @@ def school_register_page(request):
             "submitted_ref": submitted_ref,
             "form_error": form_error,
             "form_data": form_data,
+            "initial_step": initial_step,
         },
     )
 
@@ -1501,6 +1579,13 @@ def _handle_bursar_refund_post(request, report_date, scoped_school=None):
             refunded_by=request.user,
         )
         order.student.refresh_from_db()
+        _log_audit(
+            request,
+            "ORDER_REFUND",
+            school=order.student.school,
+            target_ref=str(order.id)[:8].upper(),
+            details=f"Refunded UGX {int(order.amount)} to {order.student.student_reg_no}: {reason}",
+        )
     messages.success(
         request,
         (
@@ -1573,6 +1658,13 @@ def bursar_daily_report(request):
                 received_by=request.user,
             )
             student.refresh_from_db()
+            _log_audit(
+                request,
+                "CASH_TOPUP",
+                school=student.school,
+                target_ref=student.student_reg_no,
+                details=f"Cash top-up UGX {int(cash_topup.amount)} ({receipt_note or 'desk'})",
+            )
         messages.success(
             request,
             (

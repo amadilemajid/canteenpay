@@ -1,83 +1,11 @@
-<!DOCTYPE html>
-<html lang="en" data-theme="light">
-<head>
-    <meta charset="UTF-8">
-    <meta name="viewport" content="width=device-width, initial-scale=1.0">
-    <meta http-equiv="Cache-Control" content="no-cache, no-store, must-revalidate">
-    <meta http-equiv="Pragma" content="no-cache">
-    <meta http-equiv="Expires" content="0">
-    <link rel="icon" href="data:,">
-    <title>CanteenPay | Parent Pocket Money Top-Up</title>
+{% extends "wallet/_public_base.html" %}
+{% block title %}CanteenPay | Parent Pocket Money Top-Up{% endblock %}
+{% block nav_topup %}active{% endblock %}
+{% block extra_style %}
     <style>
-        /* ── CSS variables for dark/light theme ── */
-        :root {
-            --bg:        #f4f6f8;
-            --card:      #ffffff;
-            --text:      #111827;
-            --label:     #374151;
-            --muted:     #6b7280;
-            --border:    #d1d5db;
-            --input-bg:  #ffffff;
-            --input-txt: #111827;
-            --badge-bg:  #ecfdf5;
-            --badge-brd: #10b981;
-            --badge-txt: #065f46;
-            --breakdown-bg:  #f0fdf4;
-            --breakdown-brd: #6ee7b7;
-            --breakdown-txt: #065f46;
-            --footer-brd:#e5e7eb;
-            --footer-txt:#4b5563;
-        }
-        [data-theme="dark"] {
-            --bg:        #111827;
-            --card:      #1f2937;
-            --text:      #f9fafb;
-            --label:     #d1d5db;
-            --muted:     #9ca3af;
-            --border:    #374151;
-            --input-bg:  #374151;
-            --input-txt: #f9fafb;
-            --badge-bg:  #064e3b;
-            --badge-brd: #10b981;
-            --badge-txt: #a7f3d0;
-            --breakdown-bg:  #052e16;
-            --breakdown-brd: #059669;
-            --breakdown-txt: #6ee7b7;
-            --footer-brd:#374151;
-            --footer-txt:#9ca3af;
-        }
-
-        *, *::before, *::after { box-sizing: border-box; }
-        body {
-            font-family: system-ui, sans-serif;
-            background: var(--bg); color: var(--text);
-            margin: 0; padding: 20px;
-            transition: background 0.25s, color 0.25s;
-        }
-
-        /* ── Top nav bar ── */
-        .top-bar {
-            max-width: 420px; margin: 0 auto 12px;
-            display: flex; justify-content: space-between; align-items: center; gap: 8px; flex-wrap: wrap;
-        }
-        .nav-links { display: flex; gap: 6px; flex-wrap: wrap; }
-        .nav-links a {
-            font-size: 0.78rem; font-weight: 700; text-decoration: none;
-            padding: 6px 9px; border-radius: 7px; border: 1px solid var(--border);
-            color: var(--text); background: var(--card);
-        }
-        .nav-links a.active { background: #059669; color: #fff; border-color: #059669; }
-        #themeToggle {
-            width: auto; padding: 6px 10px; margin: 0;
-            background: var(--card); color: var(--text);
-            border: 1px solid var(--border); border-radius: 8px;
-            font-size: 0.86rem; cursor: pointer; transition: background 0.2s;
-        }
-        #themeToggle:hover { background: var(--border); }
-
         /* ── Card ── */
         .card {
-            max-width: 420px; margin: 0 auto;
+            max-width: 440px; margin: 0 auto;
             background: var(--card); padding: 24px;
             border-radius: 12px; box-shadow: 0 4px 12px rgba(0,0,0,0.08);
         }
@@ -106,27 +34,27 @@
         .field-error.show { display: block; }
 
         /* ── Buttons ── */
-        button {
-            width: 100%; padding: 14px; background: #ffcc00;
-            color: #000; font-weight: 700; border: none;
+        .card button {
+            width: 100%; padding: 14px; background: #059669;
+            color: #fff; font-weight: 700; border: none;
             border-radius: 8px; font-size: 1rem; margin-top: 18px; cursor: pointer;
             transition: background 0.2s, opacity 0.2s;
             position: relative; overflow: hidden;
         }
-        button:disabled { opacity: 0.6; cursor: not-allowed; }
+        .card button:disabled { opacity: 0.6; cursor: not-allowed; }
         .verify-btn {
-            width: auto; margin-top: 0; padding: 11px 16px;
-            background: #111827; color: #ffffff;
+            width: auto !important; margin-top: 0 !important; padding: 11px 16px !important;
+            background: #111827 !important; color: #ffffff !important;
             border: none; border-radius: 6px; font-weight: 700;
-            font-size: 0.92rem; cursor: pointer;
+            font-size: 0.92rem !important; cursor: pointer;
         }
-        [data-theme="dark"] .verify-btn { background: #374151; }
+        [data-theme="dark"] .verify-btn { background: #374151 !important; }
         .auth-link {
             display: inline-block; padding: 11px 16px;
             background: #059669; color: #ffffff !important;
             border-radius: 6px; text-decoration: none;
             font-weight: 700; margin-right: 8px; margin-bottom: 8px;
-            border: none; cursor: pointer;
+            border: none; cursor: pointer; width: auto !important; margin-top: 0 !important;
         }
 
         /* ── Loading spinner inside button ── */
@@ -163,29 +91,6 @@
             color: var(--breakdown-txt); line-height: 1.6;
         }
 
-        /* ── Toast container ── */
-        #toastContainer {
-            position: fixed; top: 16px; right: 16px; z-index: 9999;
-            display: flex; flex-direction: column; gap: 8px;
-            pointer-events: none;
-        }
-        .toast {
-            padding: 12px 16px; border-radius: 8px;
-            font-size: 0.88rem; font-weight: 600; max-width: 320px;
-            box-shadow: 0 4px 16px rgba(0,0,0,0.18);
-            opacity: 0; transition: opacity 0.3s, transform 0.3s;
-            transform: translateX(40px); pointer-events: auto;
-        }
-        .toast.show { opacity: 1; transform: translateX(0); }
-        .toast-ok   { background: #d1fae5; color: #065f46; border-left: 4px solid #059669; }
-        .toast-err  { background: #fef2f2; color: #991b1b; border-left: 4px solid #ef4444; }
-        .toast-info { background: #eff6ff; color: #1e40af; border-left: 4px solid #3b82f6; }
-        .toast-warn { background: #fef3c7; color: #92400e; border-left: 4px solid #f59e0b; }
-        [data-theme="dark"] .toast-ok   { background: #064e3b; color: #a7f3d0; }
-        [data-theme="dark"] .toast-err  { background: #450a0a; color: #fca5a5; }
-        [data-theme="dark"] .toast-info { background: #1e3a5f; color: #93c5fd; }
-        [data-theme="dark"] .toast-warn { background: #451a03; color: #fde68a; }
-
         /* ── Offline banner ── */
         #offlineBanner {
             display: none; padding: 8px 12px; background: #fef3c7;
@@ -194,15 +99,7 @@
         }
         [data-theme="dark"] #offlineBanner { background: #451a03; color: #fde68a; }
 
-        /* ── Quick chips, recent student pill & digital receipt ── */
-        .chip-row { display: flex; gap: 6px; flex-wrap: wrap; margin-top: 6px; }
-        .chip-btn {
-            width: auto; margin: 0; padding: 6px 11px;
-            font-size: 0.8rem; font-weight: 700; border-radius: 999px;
-            background: var(--input-bg); color: var(--text);
-            border: 1px solid var(--border); cursor: pointer;
-        }
-        .chip-btn:hover { background: #059669; color: #fff; border-color: #059669; }
+        /* ── Recent student pill & digital receipt ── */
         .recent-pill {
             display: none; align-items: center; justify-content: space-between; gap: 8px;
             margin-top: 6px; padding: 6px 10px; border-radius: 8px;
@@ -210,8 +107,8 @@
             color: var(--badge-txt); font-size: 0.82rem; font-weight: 600;
         }
         .recent-pill button {
-            width: auto; margin: 0; padding: 2px 8px; font-size: 0.78rem;
-            background: transparent; color: var(--badge-txt); border: none; cursor: pointer;
+            width: auto !important; margin: 0 !important; padding: 2px 8px !important; font-size: 0.78rem !important;
+            background: transparent !important; color: var(--badge-txt) !important; border: none; cursor: pointer;
         }
         #receiptCard {
             display: none; margin-top: 16px; padding: 16px; border-radius: 10px;
@@ -231,23 +128,8 @@
             .rcpt-actions { display: none !important; }
         }
     </style>
-</head>
-<body>
-
-<!-- Toast container -->
-<div id="toastContainer"></div>
-
-<!-- Top nav & theme toggle -->
-<div class="top-bar">
-    <nav class="nav-links">
-        <a href="/" class="active">Send Money</a>
-        <a href="{% url 'parent_balance_page' %}">Check Balance</a>
-        <a href="{% url 'school_register_page' %}">Register School</a>
-        <a href="/policies/">Policies</a>
-    </nav>
-    <button id="themeToggle" type="button" onclick="toggleTheme()" title="Toggle dark / light mode">🌙 Dark</button>
-</div>
-
+{% endblock %}
+{% block content %}
 <div class="card">
     {% csrf_token %}
     <div id="offlineBanner">⚠️ No internet connection — payment will fail until reconnected.</div>
@@ -312,9 +194,10 @@
     <!-- Pay button -->
     <button id="payBtn" type="button" onclick="submitTopUp()">Send via Mobile Money</button>
 
-    <!-- Trust badge -->
+    <!-- Trust badge & PDPA notice -->
     <p style="margin:10px 0 0; text-align:center; font-size:0.82rem; color:var(--muted);">
         🔒 100% of student pocket money settles directly into the school's official bank account.
+        By paying, you confirm parent/guardian authorization under our <a href="{% url 'policies_page' %}" style="color:var(--accent);font-weight:600;">Terms &amp; PDPA 2019 Notice</a>.
     </p>
 
     <!-- Status / progress area -->
@@ -330,57 +213,9 @@
         </div>
     </div>
 </div>
-
-<footer style="max-width:420px; margin:24px auto 0; padding:16px; border-top:1px solid var(--footer-brd); font-size:0.82rem; color:var(--footer-txt);">
-    <p style="margin:0 0 8px 0; font-weight:600; color:var(--text);">CanteenPay Uganda</p>
-    <p style="margin:0 0 8px 0;">CanteenPay Uganda is a cashless school canteen wallet and pocket-money management platform. Top-ups settle directly into participating school bank accounts.</p>
-    <p style="margin:0 0 8px 0;"><strong>Email:</strong> amadilemajid10@gmail.com &nbsp;|&nbsp; <strong>Phone:</strong> +256 774 735 228 &nbsp;|&nbsp; <strong>Location:</strong> Kampala &amp; Yumbe District, Uganda</p>
-    <p style="margin:0;"><a href="/policies/" style="color:#059669; text-decoration:none; font-weight:600;">View Terms &amp; Policies &rarr;</a></p>
-</footer>
-
+{% endblock %}
+{% block extra_script %}
 <script>
-/* ═══════════════════════════════════════════════════════════════════════
-   THEME — dark / light with localStorage persistence
-════════════════════════════════════════════════════════════════════════ */
-const THEME_KEY = "canteenpay_theme";
-
-function applyTheme(dark) {
-    document.documentElement.setAttribute("data-theme", dark ? "dark" : "light");
-    const btn = document.getElementById("themeToggle");
-    if (btn) btn.textContent = dark ? "☀️ Light mode" : "🌙 Dark mode";
-    try { localStorage.setItem(THEME_KEY, dark ? "dark" : "light"); } catch (_) {}
-}
-
-function toggleTheme() {
-    const isDark = document.documentElement.getAttribute("data-theme") === "dark";
-    applyTheme(!isDark);
-}
-
-(function initTheme() {
-    let saved = null;
-    try { saved = localStorage.getItem(THEME_KEY); } catch (_) {}
-    const prefersDark = saved ? saved === "dark" : window.matchMedia("(prefers-color-scheme: dark)").matches;
-    applyTheme(prefersDark);
-})();
-
-/* ═══════════════════════════════════════════════════════════════════════
-   TOAST SYSTEM
-════════════════════════════════════════════════════════════════════════ */
-function showToast(message, type = "info", durationMs = 4500) {
-    const container = document.getElementById("toastContainer");
-    const toast = document.createElement("div");
-    toast.className = `toast toast-${type}`;
-    toast.textContent = message;
-    container.appendChild(toast);
-    requestAnimationFrame(() => {
-        requestAnimationFrame(() => toast.classList.add("show"));
-    });
-    setTimeout(() => {
-        toast.classList.remove("show");
-        setTimeout(() => toast.remove(), 350);
-    }, durationMs);
-}
-
 /* ═══════════════════════════════════════════════════════════════════════
    OFFLINE DETECTION
 ════════════════════════════════════════════════════════════════════════ */
@@ -946,5 +781,4 @@ document.addEventListener("DOMContentLoaded", () => {
     }
 });
 </script>
-</body>
-</html>
+{% endblock %}

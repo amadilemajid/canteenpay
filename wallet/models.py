@@ -368,6 +368,12 @@ class SchoolOnboardingRequest(models.Model):
         ("GOVERNMENT", "Government / UPE / USE School"),
         ("COMMUNITY", "Community / Faith-Based School"),
     ]
+    NIN_STATUS_CHOICES = [
+        ("PENDING", "Pending"),
+        ("FORMAT_VALID", "Format Valid — Pending ID Review"),
+        ("NIRA_VERIFIED", "Verified via NIRA"),
+        ("REJECTED", "NIN Rejected"),
+    ]
     id = models.UUIDField(primary_key=True, default=uuid.uuid4, editable=False)
     school_name = models.CharField(max_length=150)
     school_type = models.CharField(
@@ -389,12 +395,57 @@ class SchoolOnboardingRequest(models.Model):
         default="",
         help_text="Uganda National ID (NIN) of authorized school contact",
     )
+    nin_verification_status = models.CharField(
+        max_length=20, choices=NIN_STATUS_CHOICES, default="PENDING"
+    )
     contact_phone = models.CharField(max_length=20)
     phone_verified = models.BooleanField(default=False)
     contact_email = models.EmailField(blank=True, default="")
+    consent_accepted_at = models.DateTimeField(null=True, blank=True)
+    consent_version = models.CharField(max_length=20, blank=True, default="2026-v1")
     notes = models.TextField(blank=True, default="")
     status = models.CharField(max_length=20, choices=STATUS_CHOICES, default="PENDING")
+    reviewed_by = models.ForeignKey(
+        settings.AUTH_USER_MODEL,
+        null=True,
+        blank=True,
+        on_delete=models.SET_NULL,
+        related_name="reviewed_onboarding_requests",
+    )
+    reviewed_at = models.DateTimeField(null=True, blank=True)
+    review_notes = models.TextField(blank=True, default="")
     created_at = models.DateTimeField(auto_now_add=True)
 
     def __str__(self):
         return f"{self.school_name} ({self.district}) - {self.status}"
+
+
+class AuditLog(models.Model):
+    """Immutable compliance & security audit trail for KYC, refunds, cash-in, and controls."""
+
+    id = models.UUIDField(primary_key=True, default=uuid.uuid4, editable=False)
+    actor = models.ForeignKey(
+        settings.AUTH_USER_MODEL,
+        null=True,
+        blank=True,
+        on_delete=models.SET_NULL,
+        related_name="audit_logs",
+    )
+    school = models.ForeignKey(
+        School,
+        null=True,
+        blank=True,
+        on_delete=models.SET_NULL,
+        related_name="audit_logs",
+    )
+    action = models.CharField(max_length=60)
+    target_ref = models.CharField(max_length=80, blank=True, default="")
+    details = models.TextField(blank=True, default="")
+    ip_address = models.CharField(max_length=64, blank=True, default="")
+    created_at = models.DateTimeField(auto_now_add=True)
+
+    class Meta:
+        ordering = ["-created_at"]
+
+    def __str__(self):
+        return f"{self.action} ({self.target_ref or '-'})"

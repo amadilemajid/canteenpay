@@ -128,11 +128,32 @@
             background: var(--sidebar-bg);
             border-right: 1px solid var(--sidebar-brd);
             display: flex; flex-direction: column;
-            padding: 16px 0;
+            padding: 12px 0 16px;
             position: sticky; top: 48px; height: calc(100vh - 48px);
             overflow-y: auto;
             transition: transform 0.25s;
             z-index: 150;
+        }
+        .sidebar-identity {
+            margin: 0 12px 10px;
+            padding: 10px 12px;
+            border-radius: 8px;
+            background: rgba(16, 185, 129, 0.1);
+            border: 1px solid rgba(16, 185, 129, 0.35);
+        }
+        .sidebar-school {
+            font-size: 0.84rem;
+            font-weight: 800;
+            color: #ffffff;
+            line-height: 1.3;
+            word-break: break-word;
+        }
+        .sidebar-role-line {
+            font-size: 0.74rem;
+            font-weight: 600;
+            color: #6ee7b7;
+            margin-top: 4px;
+            line-height: 1.3;
         }
         .sidebar-section-title {
             font-size: 0.65rem; font-weight: 800; color: #475569;
@@ -291,6 +312,19 @@
 
     <!-- ── Sidebar ── -->
     <nav class="sidebar" id="sidebar">
+        <div class="sidebar-identity">
+            <div class="sidebar-school">🏫 {% if scoped_school %}{{ scoped_school.name }}{% else %}All Schools (Global){% endif %}</div>
+            <div class="sidebar-role-line">
+                👤 {{ request.user.get_full_name|default:request.user.username }} &middot;
+                {% if request.user.staff_profile.role %}
+                    {{ request.user.staff_profile.get_role_display }}
+                {% elif request.user.is_superuser %}
+                    Platform Admin
+                {% else %}
+                    Staff
+                {% endif %}
+            </div>
+        </div>
         <span class="sidebar-section-title">Main</span>
 
         <a href="{% url 'canteen_pos_page' %}"

@@ -1,0 +1,240 @@
+<!DOCTYPE html>
+<html lang="en" data-theme="light">
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0">
+    <meta http-equiv="Cache-Control" content="no-cache, no-store, must-revalidate">
+    <meta http-equiv="Pragma" content="no-cache">
+    <meta http-equiv="Expires" content="0">
+    <link rel="icon" href="data:,">
+    {% block head_extra %}{% endblock %}
+    <title>{% block title %}CanteenPay Uganda{% endblock %}</title>
+    <style>
+        :root {
+            --bg:            #f4f6f8;
+            --card:          #ffffff;
+            --header-bg:     #0f172a;
+            --header-brd:    #10b981;
+            --text:          #111827;
+            --label:         #374151;
+            --muted:         #6b7280;
+            --border:        #d1d5db;
+            --input-bg:      #ffffff;
+            --input-txt:     #111827;
+            --badge-bg:      #ecfdf5;
+            --badge-brd:     #10b981;
+            --badge-txt:     #065f46;
+            --breakdown-bg:  #f0fdf4;
+            --breakdown-brd: #6ee7b7;
+            --breakdown-txt: #065f46;
+            --pill-bg:       #ecfdf5;
+            --pill-txt:      #065f46;
+            --pill-brd:      #10b981;
+            --footer-brd:    #e5e7eb;
+            --footer-txt:    #4b5563;
+            --accent:        #059669;
+            --heading:       #111827;
+        }
+        [data-theme="dark"] {
+            --bg:            #111827;
+            --card:          #1f2937;
+            --header-bg:     #0b1220;
+            --header-brd:    #10b981;
+            --text:          #f9fafb;
+            --label:         #d1d5db;
+            --muted:         #9ca3af;
+            --border:        #374151;
+            --input-bg:      #374151;
+            --input-txt:     #f9fafb;
+            --badge-bg:      #064e3b;
+            --badge-brd:     #10b981;
+            --badge-txt:     #a7f3d0;
+            --breakdown-bg:  #052e16;
+            --breakdown-brd: #059669;
+            --breakdown-txt: #6ee7b7;
+            --pill-bg:       #064e3b;
+            --pill-txt:      #a7f3d0;
+            --pill-brd:      #059669;
+            --footer-brd:    #374151;
+            --footer-txt:    #9ca3af;
+            --accent:        #10b981;
+            --heading:       #f9fafb;
+        }
+
+        *, *::before, *::after { box-sizing: border-box; }
+        body {
+            font-family: system-ui, -apple-system, sans-serif;
+            background: var(--bg); color: var(--text);
+            margin: 0; padding: 0; min-height: 100vh;
+            display: flex; flex-direction: column;
+            transition: background 0.25s, color 0.25s;
+        }
+
+        /* ── Branded full-width site header ── */
+        .site-header {
+            background: var(--header-bg);
+            border-bottom: 2px solid var(--header-brd);
+            position: sticky; top: 0; z-index: 200;
+        }
+        .site-header-inner {
+            max-width: 960px; margin: 0 auto;
+            padding: 10px 16px;
+            display: flex; align-items: center; justify-content: space-between;
+            gap: 12px; flex-wrap: wrap;
+        }
+        .header-left { display: flex; align-items: center; gap: 16px; flex-wrap: wrap; }
+        .brand-logo {
+            display: flex; align-items: center; gap: 7px;
+            font-weight: 800; font-size: 1.05rem; color: #10b981;
+            text-decoration: none; white-space: nowrap;
+        }
+        .brand-logo span { color: #cbd5e1; font-size: 0.78rem; font-weight: 600; }
+        .parent-nav { display: flex; gap: 6px; align-items: center; flex-wrap: wrap; }
+        .parent-nav a {
+            font-size: 0.84rem; font-weight: 700; text-decoration: none;
+            padding: 6px 12px; border-radius: 7px;
+            color: #e2e8f0; background: rgba(255,255,255,0.06);
+            border: 1px solid rgba(255,255,255,0.12);
+            transition: background 0.15s;
+        }
+        .parent-nav a:hover { background: rgba(16,185,129,0.22); color: #fff; }
+        .parent-nav a.active {
+            background: #10b981; color: #052e16; border-color: #10b981;
+        }
+        .header-right { display: flex; align-items: center; gap: 8px; flex-wrap: wrap; }
+        .school-portal-link {
+            font-size: 0.78rem; font-weight: 700; text-decoration: none;
+            padding: 6px 10px; border-radius: 7px;
+            color: #93c5fd; border: 1px solid #1e40af; background: #1e3a5f;
+            white-space: nowrap;
+        }
+        .school-portal-link.active { background: #2563eb; color: #fff; border-color: #3b82f6; }
+        .school-portal-link:hover { background: #1d4ed8; color: #fff; }
+        #themeToggle {
+            width: auto; margin: 0; padding: 6px 10px;
+            background: #1e293b; color: #e5e7eb;
+            border: 1px solid #475569; border-radius: 7px;
+            font-size: 0.8rem; font-weight: 700; cursor: pointer;
+            white-space: nowrap;
+        }
+        #themeToggle:hover { background: #334155; }
+
+        .page-main {
+            flex: 1; padding: 20px 16px 8px;
+        }
+
+        /* ── Toast container ── */
+        #toastContainer {
+            position: fixed; top: 64px; right: 16px; z-index: 9999;
+            display: flex; flex-direction: column; gap: 8px; pointer-events: none;
+        }
+        .toast {
+            padding: 12px 16px; border-radius: 8px;
+            font-size: 0.88rem; font-weight: 600; max-width: 320px;
+            box-shadow: 0 4px 16px rgba(0,0,0,0.18);
+            opacity: 0; transition: opacity 0.3s, transform 0.3s;
+            transform: translateX(40px); pointer-events: auto;
+        }
+        .toast.show { opacity: 1; transform: translateX(0); }
+        .toast-ok   { background: #d1fae5; color: #065f46; border-left: 4px solid #059669; }
+        .toast-err  { background: #fef2f2; color: #991b1b; border-left: 4px solid #ef4444; }
+        .toast-info { background: #eff6ff; color: #1e40af; border-left: 4px solid #3b82f6; }
+        .toast-warn { background: #fef3c7; color: #92400e; border-left: 4px solid #f59e0b; }
+
+        /* ── Compliance Footer ── */
+        .site-footer {
+            max-width: 720px; width: 100%; margin: 24px auto 16px;
+            padding: 16px; border-top: 1px solid var(--footer-brd);
+            font-size: 0.81rem; color: var(--footer-txt); line-height: 1.55;
+        }
+        .footer-links {
+            display: flex; gap: 14px; flex-wrap: wrap; margin-top: 8px;
+        }
+        .footer-links a {
+            color: var(--accent); text-decoration: none; font-weight: 700;
+        }
+        .footer-links a:hover { text-decoration: underline; }
+
+        @media print {
+            .site-header, .site-footer, #toastContainer { display: none !important; }
+            .page-main { padding: 0; }
+        }
+    </style>
+    {% block extra_style %}{% endblock %}
+</head>
+<body>
+
+<div id="toastContainer"></div>
+
+<header class="site-header">
+    <div class="site-header-inner">
+        <div class="header-left">
+            <a href="/" class="brand-logo">💳 CanteenPay <span>Uganda</span></a>
+            <nav class="parent-nav" aria-label="Parent navigation">
+                <a href="/" class="{% block nav_topup %}{% endblock %}">Send Money</a>
+                <a href="{% url 'parent_balance_page' %}" class="{% block nav_balance %}{% endblock %}">Check Balance</a>
+            </nav>
+        </div>
+        <div class="header-right">
+            <a href="{% url 'school_register_page' %}" class="school-portal-link {% block nav_schools %}{% endblock %}">🏫 For Schools</a>
+            <button id="themeToggle" type="button" onclick="toggleTheme()" title="Toggle dark / light mode">🌙 Dark</button>
+        </div>
+    </div>
+</header>
+
+<main class="page-main">
+    {% block content %}{% endblock %}
+</main>
+
+<footer class="site-footer">
+    <p style="margin:0 0 6px 0; font-weight:700; color:var(--text);">CanteenPay Uganda</p>
+    <p style="margin:0 0 6px 0;">
+        Cashless school canteen wallet platform. Online MoMo collections are processed via licensed payment aggregator Flutterwave and settle directly into participating school bank accounts. Personal data is handled in compliance with Uganda's Data Protection and Privacy Act (2019).
+    </p>
+    <p style="margin:0;">
+        <strong>Support:</strong> amadilemajid10@gmail.com &nbsp;|&nbsp; <strong>Tel:</strong> +256 774 735 228 &nbsp;|&nbsp; Kampala &amp; Yumbe District, Uganda
+    </p>
+    <div class="footer-links">
+        <a href="{% url 'policies_page' %}">Terms, Privacy &amp; Regulatory Compliance</a>
+        <a href="{% url 'school_register_page' %}">Onboard Your School</a>
+        <a href="{% url 'staff_login' %}">Staff &amp; Bursar Sign In</a>
+    </div>
+</footer>
+
+<script>
+const THEME_KEY = "canteenpay_theme";
+function applyTheme(dark) {
+    document.documentElement.setAttribute("data-theme", dark ? "dark" : "light");
+    const btn = document.getElementById("themeToggle");
+    if (btn) btn.textContent = dark ? "☀️ Light" : "🌙 Dark";
+    try { localStorage.setItem(THEME_KEY, dark ? "dark" : "light"); } catch (_) {}
+}
+function toggleTheme() {
+    applyTheme(document.documentElement.getAttribute("data-theme") !== "dark");
+}
+(function initTheme() {
+    let saved = null;
+    try { saved = localStorage.getItem(THEME_KEY); } catch (_) {}
+    const prefersDark = saved ? saved === "dark" : window.matchMedia("(prefers-color-scheme: dark)").matches;
+    applyTheme(prefersDark);
+})();
+
+function showToast(message, type = "info", durationMs = 4500) {
+    const container = document.getElementById("toastContainer");
+    if (!container) return;
+    const toast = document.createElement("div");
+    toast.className = `toast toast-${type}`;
+    toast.textContent = message;
+    container.appendChild(toast);
+    requestAnimationFrame(() => {
+        requestAnimationFrame(() => toast.classList.add("show"));
+    });
+    setTimeout(() => {
+        toast.classList.remove("show");
+        setTimeout(() => toast.remove(), 350);
+    }, durationMs);
+}
+</script>
+{% block extra_script %}{% endblock %}
+</body>
+</html>

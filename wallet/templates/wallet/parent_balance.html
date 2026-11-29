@@ -1,38 +1,8 @@
-<!DOCTYPE html>
-<html lang="en" data-theme="light">
-<head>
-    <meta charset="UTF-8">
-    <meta name="viewport" content="width=device-width, initial-scale=1.0">
-    <link rel="icon" href="data:,">
-    <title>CanteenPay | Parent Balance &amp; Activity</title>
+{% extends "wallet/_public_base.html" %}
+{% block title %}CanteenPay | Parent Balance &amp; Activity{% endblock %}
+{% block nav_balance %}active{% endblock %}
+{% block extra_style %}
     <style>
-        :root {
-            --bg: #f4f6f8; --card: #ffffff; --text: #111827; --muted: #6b7280;
-            --border: #d1d5db; --input-bg: #ffffff; --input-txt: #111827;
-            --pill-bg: #ecfdf5; --pill-txt: #065f46; --pill-brd: #10b981;
-        }
-        [data-theme="dark"] {
-            --bg: #111827; --card: #1f2937; --text: #f9fafb; --muted: #9ca3af;
-            --border: #374151; --input-bg: #374151; --input-txt: #f9fafb;
-            --pill-bg: #064e3b; --pill-txt: #a7f3d0; --pill-brd: #059669;
-        }
-        *, *::before, *::after { box-sizing: border-box; }
-        body { font-family: system-ui, sans-serif; background: var(--bg); color: var(--text); margin: 0; padding: 20px; transition: background 0.2s, color 0.2s; }
-        .top-nav {
-            max-width: 460px; margin: 0 auto 14px;
-            display: flex; justify-content: space-between; align-items: center; gap: 8px; flex-wrap: wrap;
-        }
-        .nav-links { display: flex; gap: 6px; flex-wrap: wrap; }
-        .nav-links a {
-            font-size: 0.8rem; font-weight: 700; text-decoration: none;
-            padding: 6px 10px; border-radius: 7px; border: 1px solid var(--border);
-            color: var(--text); background: var(--card);
-        }
-        .nav-links a.active { background: #059669; color: #fff; border-color: #059669; }
-        #themeToggle {
-            padding: 6px 10px; border-radius: 7px; border: 1px solid var(--border);
-            background: var(--card); color: var(--text); cursor: pointer; font-size: 0.85rem; font-weight: 600;
-        }
         .card { max-width: 460px; margin: 0 auto; background: var(--card); padding: 24px; border-radius: 12px; box-shadow: 0 4px 12px rgba(0,0,0,0.08); }
         h2 { margin-top: 0; font-size: 1.35rem; }
         label { display: block; font-weight: 600; margin: 14px 0 6px; font-size: 0.9rem; }
@@ -80,18 +50,8 @@
         .act-amt.plus { color: #059669; }
         .act-amt.minus { color: #dc2626; }
     </style>
-</head>
-<body>
-<div class="top-nav">
-    <nav class="nav-links">
-        <a href="/">Send Money</a>
-        <a href="{% url 'parent_balance_page' %}" class="active">Check Balance</a>
-        <a href="{% url 'school_register_page' %}">Register School</a>
-        <a href="/policies/">Policies</a>
-    </nav>
-    <button type="button" id="themeToggle" onclick="toggleTheme()">🌙 Dark</button>
-</div>
-
+{% endblock %}
+{% block content %}
 <div class="card">
     {% csrf_token %}
     <h2>Check Student Wallet &amp; History</h2>
@@ -149,22 +109,9 @@
         </div>
     </div>
 </div>
-
+{% endblock %}
+{% block extra_script %}
 <script>
-const THEME_KEY = "canteenpay_theme";
-function applyTheme(dark) {
-    document.documentElement.setAttribute("data-theme", dark ? "dark" : "light");
-    document.getElementById("themeToggle").textContent = dark ? "☀️ Light" : "🌙 Dark";
-    try { localStorage.setItem(THEME_KEY, dark ? "dark" : "light"); } catch (_) {}
-}
-function toggleTheme() { applyTheme(document.documentElement.getAttribute("data-theme") !== "dark"); }
-(function () {
-    let saved = null;
-    try { saved = localStorage.getItem(THEME_KEY); } catch (_) {}
-    const prefersDark = saved ? saved === "dark" : window.matchMedia("(prefers-color-scheme: dark)").matches;
-    applyTheme(prefersDark);
-})();
-
 function getCookie(name) {
     let v = null;
     if (document.cookie) {
@@ -344,5 +291,4 @@ async function saveParentSettings() {
     }
 }
 </script>
-</body>
-</html>
+{% endblock %}

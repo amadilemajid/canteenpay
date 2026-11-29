@@ -7,10 +7,12 @@ from django.contrib.auth.hashers import make_password
 from django.contrib.auth.models import User
 from django.shortcuts import render
 from django.urls import path
+from django.utils import timezone
 from django.utils.html import format_html
 
 from .import_service import build_pin_slip, import_students_csv, mint_pin
 from .models import (
+    AuditLog,
     BursarCashTopUp,
     CanteenOrder,
     CanteenRefund,
@@ -371,12 +373,13 @@ class SchoolOnboardingRequestAdmin(admin.ModelAdmin):
         "district",
         "contact_name",
         "contact_nid",
+        "nin_verification_status",
         "contact_phone",
         "phone_verified",
         "status_badge",
         "created_at",
     )
-    list_filter = ("status", "school_type", "phone_verified", "district")
+    list_filter = ("status", "nin_verification_status", "school_type", "phone_verified", "district")
     search_fields = (
         "school_name",
         "moe_reg_no",
@@ -386,7 +389,14 @@ class SchoolOnboardingRequestAdmin(admin.ModelAdmin):
         "contact_phone",
         "contact_email",
     )
-    readonly_fields = ("phone_verified", "created_at")
+    readonly_fields = (
+        "phone_verified",
+        "consent_accepted_at",
+        "consent_version",
+        "reviewed_by",
+        "reviewed_at",
+        "created_at",
+    )
     actions = ["approve_and_create_school", "mark_declined"]
 
     @admin.display(description="Status", ordering="status")
@@ -410,16 +420,26 @@ class SchoolOnboardingRequestAdmin(admin.ModelAdmin):
     def approve_and_create_school(self, request, queryset):
         created_schools = 0
         approved_count = 0
+        now = timezone.now()
         for req in queryset:
-            if not School.objects.filter(name__iexact=req.school_name).exists():
-                School.objects.create(
+            school = School.objects.filter(name__iexact=req.school_name).first()
+            if school is None:
+                school = School.objects.create(
                     name=req.school_name,
                     code_prefix=_allocate_school_prefix(req.school_name),
                 )
                 created_schools += 1
-            if req.status != "APPROVED":
-                req.status = "APPROVED"
-                req.save(update_fields=["status"])
+            req.status = "APPROVED"
+            req.reviewed_by = request.user
+            req.reviewed_at = now
+            req.save(update_fields=["status", "reviewed_by", "reviewed_at"])
+            AuditLog.objects.create(
+                actor=request.user,
+                school=school,
+                action="KYC_APPROVED",
+                target_ref=str(req.id)[:8].upper(),
+                details=f"Approved onboarding for {req.school_name} (MoE {req.moe_reg_no}, NIN {req.contact_nid}).",
+            )
             approved_count += 1
         self.message_user(
             request,
@@ -429,12 +449,42 @@ class SchoolOnboardingRequestAdmin(admin.ModelAdmin):
 
     @admin.action(description="Decline selected onboarding requests")
     def mark_declined(self, request, queryset):
-        updated = queryset.update(status="DECLINED")
+        now = timezone.now()
+        updated = 0
+        for req in queryset:
+            req.status = "DECLINED"
+            req.reviewed_by = request.user
+            req.reviewed_at = now
+            req.save(update_fields=["status", "reviewed_by", "reviewed_at"])
+            AuditLog.objects.create(
+                actor=request.user,
+                action="KYC_DECLINED",
+                target_ref=str(req.id)[:8].upper(),
+                details=f"Declined onboarding for {req.school_name}.",
+            )
+            updated += 1
         self.message_user(
             request,
             f"Marked {updated} onboarding request(s) as Declined.",
             level=messages.WARNING,
         )
+
+
+@admin.register(AuditLog)
+class AuditLogAdmin(_SchoolScopedAdminMixin, admin.ModelAdmin):
+    list_display = ("created_at", "action", "actor", "school", "target_ref", "ip_address")
+    list_filter = ("action", "school")
+    search_fields = ("action", "target_ref", "details", "actor__username")
+    readonly_fields = ("actor", "school", "action", "target_ref", "details", "ip_address", "created_at")
+
+    def has_add_permission(self, request):
+        return False
+
+    def has_change_permission(self, request, obj=None):
+        return False
+
+    def has_delete_permission(self, request, obj=None):
+        return False
 
 
 @admin.register(StaffProfile)

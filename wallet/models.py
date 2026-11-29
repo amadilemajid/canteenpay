@@ -363,13 +363,34 @@ class SchoolOnboardingRequest(models.Model):
         ("APPROVED", "Onboarded"),
         ("DECLINED", "Declined"),
     ]
+    SCHOOL_TYPE_CHOICES = [
+        ("PRIVATE", "Private School"),
+        ("GOVERNMENT", "Government / UPE / USE School"),
+        ("COMMUNITY", "Community / Faith-Based School"),
+    ]
     id = models.UUIDField(primary_key=True, default=uuid.uuid4, editable=False)
     school_name = models.CharField(max_length=150)
+    school_type = models.CharField(
+        max_length=20, choices=SCHOOL_TYPE_CHOICES, default="PRIVATE"
+    )
+    moe_reg_no = models.CharField(
+        max_length=60,
+        blank=True,
+        default="",
+        help_text="Ministry of Education & Sports registration / EMIS number",
+    )
     district = models.CharField(max_length=80)
     approx_students = models.PositiveIntegerField(default=300)
     contact_name = models.CharField(max_length=120)
     contact_role = models.CharField(max_length=60, default="Bursar / Headteacher")
+    contact_nid = models.CharField(
+        max_length=30,
+        blank=True,
+        default="",
+        help_text="Uganda National ID (NIN) of authorized school contact",
+    )
     contact_phone = models.CharField(max_length=20)
+    phone_verified = models.BooleanField(default=False)
     contact_email = models.EmailField(blank=True, default="")
     notes = models.TextField(blank=True, default="")
     status = models.CharField(max_length=20, choices=STATUS_CHOICES, default="PENDING")

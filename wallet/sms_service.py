@@ -163,6 +163,18 @@ def send_low_balance_alert_sms(
     return _send_sms(parent_phone, message)
 
 
+def send_school_otp_sms(phone: str, otp_code: str):
+    """Sends a 6-digit SMS verification OTP for school onboarding KYC."""
+    if not is_valid_phone(phone):
+        return None
+
+    message = (
+        f"CanteenPay Verification: Your school onboarding OTP is {otp_code}. "
+        f"Valid for 10 minutes. Do not share this code."
+    )
+    return _send_sms(phone, message)
+
+
 def _send_sms(parent_phone: str, message: str):
     if not is_valid_phone(parent_phone):
         return None

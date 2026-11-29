@@ -1,3 +1,5 @@
+import uuid
+
 from django import forms
 from django.contrib import admin, messages
 from django.contrib.auth.admin import UserAdmin as BaseUserAdmin
@@ -5,6 +7,7 @@ from django.contrib.auth.hashers import make_password
 from django.contrib.auth.models import User
 from django.shortcuts import render
 from django.urls import path
+from django.utils.html import format_html
 
 from .import_service import build_pin_slip, import_students_csv, mint_pin
 from .models import (
@@ -346,21 +349,92 @@ class BursarCashTopUpAdmin(_SchoolScopedAdminMixin, admin.ModelAdmin):
         return False
 
 
+def _allocate_school_prefix(school_name: str) -> str:
+    """Derives a unique 3-to-5-char school prefix from the school's name."""
+    letters = "".join(ch for ch in (school_name or "").upper() if ch.isalpha())
+    base = (letters[:3] or "SCH").ljust(3, "X")
+    if not School.objects.filter(code_prefix=base).exists():
+        return base
+    for idx in range(1, 100):
+        candidate = f"{base[:2]}{idx % 10}" if idx < 10 else f"{base[0]}{idx:02d}"
+        if not School.objects.filter(code_prefix=candidate).exists():
+            return candidate
+    return f"S{uuid.uuid4().hex[:4].upper()}"
+
+
 @admin.register(SchoolOnboardingRequest)
 class SchoolOnboardingRequestAdmin(admin.ModelAdmin):
     list_display = (
         "school_name",
+        "school_type",
+        "moe_reg_no",
         "district",
-        "approx_students",
         "contact_name",
-        "contact_role",
+        "contact_nid",
         "contact_phone",
-        "status",
+        "phone_verified",
+        "status_badge",
         "created_at",
     )
-    list_filter = ("status", "district")
-    search_fields = ("school_name", "district", "contact_name", "contact_phone", "contact_email")
-    readonly_fields = ("created_at",)
+    list_filter = ("status", "school_type", "phone_verified", "district")
+    search_fields = (
+        "school_name",
+        "moe_reg_no",
+        "district",
+        "contact_name",
+        "contact_nid",
+        "contact_phone",
+        "contact_email",
+    )
+    readonly_fields = ("phone_verified", "created_at")
+    actions = ["approve_and_create_school", "mark_declined"]
+
+    @admin.display(description="Status", ordering="status")
+    def status_badge(self, obj):
+        colors = {
+            "APPROVED": ("#065f46", "#d1fae5"),
+            "DECLINED": ("#991b1b", "#fef2f2"),
+            "CONTACTED": ("#1e40af", "#dbeafe"),
+            "PENDING": ("#92400e", "#fef3c7"),
+        }
+        fg, bg = colors.get(obj.status, ("#374151", "#f3f4f6"))
+        return format_html(
+            '<span style="padding:2px 8px;border-radius:999px;font-weight:700;'
+            'font-size:11px;color:{};background:{};">{}</span>',
+            fg,
+            bg,
+            obj.get_status_display(),
+        )
+
+    @admin.action(description="Approve KYC & Create School Record")
+    def approve_and_create_school(self, request, queryset):
+        created_schools = 0
+        approved_count = 0
+        for req in queryset:
+            if not School.objects.filter(name__iexact=req.school_name).exists():
+                School.objects.create(
+                    name=req.school_name,
+                    code_prefix=_allocate_school_prefix(req.school_name),
+                )
+                created_schools += 1
+            if req.status != "APPROVED":
+                req.status = "APPROVED"
+                req.save(update_fields=["status"])
+            approved_count += 1
+        self.message_user(
+            request,
+            f"Approved {approved_count} onboarding request(s) ({created_schools} new School record(s) created).",
+            level=messages.SUCCESS,
+        )
+
+    @admin.action(description="Decline selected onboarding requests")
+    def mark_declined(self, request, queryset):
+        updated = queryset.update(status="DECLINED")
+        self.message_user(
+            request,
+            f"Marked {updated} onboarding request(s) as Declined.",
+            level=messages.WARNING,
+        )
 
 
 @admin.register(StaffProfile)

@@ -16,6 +16,7 @@ from wallet.views import (
     parent_balance_lookup,
     parent_wallet_settings,
     school_register_page,
+    send_school_registration_otp,
     canteen_pos_page,
     pos_manifest,
     pos_service_worker,
@@ -116,6 +117,7 @@ urlpatterns = [
     path("report/cards/", wallet_cards_page, name="wallet_cards_page"),
     # API Endpoints
     path("api/student/lookup/", lookup_student, name="lookup_student"),
+    path("api/schools/register/send-otp/", send_school_registration_otp, name="send_school_registration_otp"),
     path("api/parent/balance/", parent_balance_lookup, name="parent_balance_lookup"),
     path("api/parent/settings/", parent_wallet_settings, name="parent_wallet_settings"),
     path("api/pos/students/search/", pos_student_search, name="pos_student_search"),

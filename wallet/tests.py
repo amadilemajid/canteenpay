@@ -1270,38 +1270,59 @@ class CanteenPayProductionTests(TestCase):
         for snippet in ("itemPreset", "amountPreset", "/staff/password-change/"):
             self.assertIn(snippet, pos_html)
 
-        # 2. School onboarding request validates Uganda phone and saves record
+        # 2. School onboarding request validates Uganda phone, KYC Stage 1 fields, and SMS OTP
         bad_reg = self.client.post(
             "/schools/register/",
             {
                 "school_name": "Yumbe High",
+                "school_type": "PRIVATE",
+                "moe_reg_no": "ME/22/9012",
                 "district": "Yumbe",
                 "approx_students": "350",
                 "contact_name": "Bursar Ali",
                 "contact_role": "School Bursar",
+                "contact_nid": "CM90012104ABCD",
                 "contact_phone": "07712",
+                "otp_code": "123456",
             },
         )
         self.assertEqual(bad_reg.status_code, 200)
         self.assertIn("too short", bad_reg.content.decode().lower())
         self.assertEqual(SchoolOnboardingRequest.objects.count(), 0)
 
+        with patch("wallet.views.send_school_otp_sms") as mock_otp_sms:
+            otp_res = self.client.post(
+                "/api/schools/register/send-otp/",
+                data=json.dumps({"contact_phone": "0772999888"}),
+                content_type="application/json",
+            )
+            self.assertEqual(otp_res.status_code, 200)
+            mock_otp_sms.assert_called_once()
+            otp_sent = mock_otp_sms.call_args.args[1]
+
         ok_reg = self.client.post(
             "/schools/register/",
             {
                 "school_name": "Yumbe High",
+                "school_type": "PRIVATE",
+                "moe_reg_no": "ME/22/9012",
                 "district": "Yumbe",
                 "approx_students": "750",
                 "contact_name": "Bursar Ali",
                 "contact_role": "School Bursar",
+                "contact_nid": "CM90012104ABCD",
                 "contact_phone": "0772999888",
                 "contact_email": "bursar@yumbehigh.ug",
+                "otp_code": otp_sent,
             },
         )
         self.assertEqual(ok_reg.status_code, 200)
         self.assertIn("Application received", ok_reg.content.decode())
         req_obj = SchoolOnboardingRequest.objects.get(school_name="Yumbe High")
         self.assertEqual(req_obj.contact_phone, "256772999888")
+        self.assertEqual(req_obj.moe_reg_no, "ME/22/9012")
+        self.assertEqual(req_obj.contact_nid, "CM90012104ABCD")
+        self.assertTrue(req_obj.phone_verified)
 
         # 3. Password reset email flow
         self.bursar.email = "bursar@khs.ug"
@@ -1829,3 +1850,117 @@ class NextGenFintechEnhancementTests(TestCase):
             self.assertIn('id="sidebar"', html, f"Missing sidebar on {url}")
             self.assertIn("Daily Report", html, f"Missing Daily Report nav on {url}")
             self.assertIn("Manage Students", html, f"Missing Manage Students nav on {url}")
+
+    def test_school_kyc_otp_lockout_validation_and_admin_approval(self):
+        from django.contrib.admin.sites import AdminSite
+        from wallet.admin import SchoolOnboardingRequestAdmin
+        from wallet.models import School, SchoolOnboardingRequest
+
+        # 1. Missing MoE reg / invalid NIN / unverified OTP rejected
+        no_moe = self.client.post(
+            "/schools/register/",
+            {
+                "school_name": "Arua Academy",
+                "school_type": "PRIVATE",
+                "moe_reg_no": "",
+                "district": "Arua",
+                "approx_students": "350",
+                "contact_name": "Grace",
+                "contact_role": "School Bursar",
+                "contact_nid": "CM90012104ABCD",
+                "contact_phone": "0772333444",
+                "otp_code": "123456",
+            },
+        )
+        self.assertIn("ministry of education", no_moe.content.decode().lower())
+
+        bad_nin = self.client.post(
+            "/schools/register/",
+            {
+                "school_name": "Arua Academy",
+                "school_type": "PRIVATE",
+                "moe_reg_no": "ME/22/3333",
+                "district": "Arua",
+                "approx_students": "350",
+                "contact_name": "Grace",
+                "contact_role": "School Bursar",
+                "contact_nid": "123",
+                "contact_phone": "0772333444",
+                "otp_code": "123456",
+            },
+        )
+        self.assertIn("national id", bad_nin.content.decode().lower())
+
+        # 2. Send OTP, enforce cooldown, enforce 3 wrong attempts lockout
+        with patch("wallet.views.send_school_otp_sms") as mock_sms:
+            res1 = self.client.post(
+                "/api/schools/register/send-otp/",
+                data=json.dumps({"contact_phone": "0772333444"}),
+                content_type="application/json",
+            )
+            self.assertEqual(res1.status_code, 200)
+            res_cd = self.client.post(
+                "/api/schools/register/send-otp/",
+                data=json.dumps({"contact_phone": "0772333444"}),
+                content_type="application/json",
+            )
+            self.assertEqual(res_cd.status_code, 429)
+            real_otp = mock_sms.call_args.args[1]
+
+        wrong_otp = "000000" if real_otp != "000000" else "999999"
+        for expected_msg in ("2 attempt", "1 attempt", "too many incorrect otp"):
+            fail_res = self.client.post(
+                "/schools/register/",
+                {
+                    "school_name": "Arua Academy",
+                    "school_type": "GOVERNMENT",
+                    "moe_reg_no": "ME/22/3333",
+                    "district": "Arua",
+                    "approx_students": "350",
+                    "contact_name": "Grace",
+                    "contact_role": "School Bursar",
+                    "contact_nid": "CM90012104ABCD",
+                    "contact_phone": "0772333444",
+                    "otp_code": wrong_otp,
+                },
+            )
+            self.assertIn(expected_msg, fail_res.content.decode().lower())
+
+        # 3. After 3 wrong attempts, OTP is cleared so even the old OTP fails until re-requested
+        stale_res = self.client.post(
+            "/schools/register/",
+            {
+                "school_name": "Arua Academy",
+                "school_type": "GOVERNMENT",
+                "moe_reg_no": "ME/22/3333",
+                "district": "Arua",
+                "approx_students": "350",
+                "contact_name": "Grace",
+                "contact_role": "School Bursar",
+                "contact_nid": "CM90012104ABCD",
+                "contact_phone": "0772333444",
+                "otp_code": real_otp,
+            },
+        )
+        self.assertIn("send sms code", stale_res.content.decode().lower())
+        self.assertEqual(SchoolOnboardingRequest.objects.count(), 0)
+
+        # 4. Admin approval action creates School record and updates status to APPROVED
+        req = SchoolOnboardingRequest.objects.create(
+            school_name="Arua Academy",
+            school_type="GOVERNMENT",
+            moe_reg_no="ME/22/3333",
+            district="Arua",
+            contact_name="Grace",
+            contact_nid="CM90012104ABCD",
+            contact_phone="256772333444",
+            phone_verified=True,
+        )
+        ma = SchoolOnboardingRequestAdmin(SchoolOnboardingRequest, AdminSite())
+        fake_req = self.client.request().wsgi_request
+        fake_req._messages = []
+        with patch.object(ma, "message_user"):
+            ma.approve_and_create_school(fake_req, SchoolOnboardingRequest.objects.filter(pk=req.pk))
+        req.refresh_from_db()
+        self.assertEqual(req.status, "APPROVED")
+        self.assertTrue(School.objects.filter(name="Arua Academy").exists())

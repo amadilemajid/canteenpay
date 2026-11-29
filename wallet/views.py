@@ -5,6 +5,7 @@ import io
 import json
 import logging
 import re
+import secrets
 import uuid
 from datetime import datetime, timedelta
 from decimal import Decimal, InvalidOperation
@@ -14,6 +15,7 @@ from django.conf import settings
 from django.contrib import messages
 from django.contrib.admin.views.decorators import staff_member_required
 from django.contrib.auth.decorators import login_required
+from django.contrib.auth.hashers import check_password, make_password
 from django.core.cache import cache
 from django.core.exceptions import ValidationError
 from django.db import IntegrityError, connection, transaction
@@ -47,6 +49,7 @@ from .sms_service import (
     send_canteen_purchase_sms,
     send_low_balance_alert_sms,
     send_pin_lockout_alert_sms,
+    send_school_otp_sms,
     send_welcome_pin_sms,
 )
 
@@ -1195,47 +1198,143 @@ STUDENT_COUNT_BANDS = [
 ]
 
 
+SCHOOL_OTP_TTL_SECONDS = 600
+SCHOOL_OTP_MAX_ATTEMPTS = 3
+SCHOOL_OTP_COOLDOWN_SECONDS = 45
+_MOE_REG_RE = re.compile(r"^[A-Za-z0-9/\-.\s]{3,60}$")
+_UG_NIN_RE = re.compile(r"^[A-Z0-9]{10,20}$")
+
+
+def _school_otp_cache_keys(normalized_phone: str) -> tuple[str, str]:
+    return f"school_otp:{normalized_phone}", f"school_otp_cd:{normalized_phone}"
+
+
+@require_POST
+def send_school_registration_otp(request):
+    """Sends a 6-digit SMS verification OTP to the school contact phone for KYC Stage 1."""
+    if _is_ip_rate_limited(request, "school_otp_ip"):
+        return JsonResponse(
+            {"error": "Too many OTP requests. Please wait a minute and try again."},
+            status=429,
+        )
+
+    data = _parse_json_body(request)
+    raw_phone = (
+        str(data.get("contact_phone", ""))
+        if data is not None
+        else str(request.POST.get("contact_phone", ""))
+    ).strip()
+    if not raw_phone:
+        return JsonResponse({"error": "Enter your Uganda phone number first."}, status=400)
+
+    normalized_phone, phone_err = _validate_ug_phone(raw_phone)
+    if phone_err:
+        return JsonResponse({"error": phone_err}, status=400)
+
+    otp_key, cooldown_key = _school_otp_cache_keys(normalized_phone)
+    if not cache.add(cooldown_key, 1, timeout=SCHOOL_OTP_COOLDOWN_SECONDS):
+        return JsonResponse(
+            {"error": "Verification code already sent. Wait 45 seconds before resending."},
+            status=429,
+        )
+
+    otp_code = f"{secrets.randbelow(900000) + 100000}"
+    cache.set(
+        otp_key,
+        {"otp_hash": make_password(otp_code), "attempts": 0},
+        timeout=SCHOOL_OTP_TTL_SECONDS,
+    )
+    send_school_otp_sms(normalized_phone, otp_code)
+    return JsonResponse(
+        {
+            "status": "OTP_SENT",
+            "message": f"6-digit verification code sent via SMS to {raw_phone}. Valid for 10 minutes.",
+        },
+        status=200,
+    )
+
+
 @ensure_csrf_cookie
 @never_cache
 def school_register_page(request):
-    """Public school onboarding / partnership request form (creates SchoolOnboardingRequest)."""
+    """Public school onboarding / partnership request form with KYC Stage 1 + SMS OTP."""
     submitted_ref = None
     form_error = None
     form_data = {}
+    valid_school_types = {choice[0] for choice in SchoolOnboardingRequest.SCHOOL_TYPE_CHOICES}
 
     if request.method == "POST":
+        raw_nid = (request.POST.get("contact_nid") or "").strip()
+        cleaned_nid = re.sub(r"[\s-]+", "", raw_nid).upper()[:30]
         form_data = {
             "school_name": (request.POST.get("school_name") or "").strip()[:150],
+            "school_type": (request.POST.get("school_type") or "PRIVATE").strip().upper(),
+            "moe_reg_no": (request.POST.get("moe_reg_no") or "").strip().upper()[:60],
             "district": (request.POST.get("district") or "").strip()[:80],
             "approx_students": (request.POST.get("approx_students") or "350").strip(),
             "contact_name": (request.POST.get("contact_name") or "").strip()[:120],
             "contact_role": (request.POST.get("contact_role") or "School Bursar").strip()[:60],
+            "contact_nid": cleaned_nid,
             "contact_phone": (request.POST.get("contact_phone") or "").strip(),
             "contact_email": (request.POST.get("contact_email") or "").strip(),
+            "otp_code": (request.POST.get("otp_code") or "").strip(),
             "notes": (request.POST.get("notes") or "").strip()[:1000],
         }
         normalized_phone, phone_err = _validate_ug_phone(form_data["contact_phone"])
         if not form_data["school_name"] or not form_data["district"] or not form_data["contact_name"]:
             form_error = "Please enter the school name, district, and contact person's name."
+        elif form_data["school_type"] not in valid_school_types:
+            form_error = "Please select a valid school type."
+        elif not _MOE_REG_RE.fullmatch(form_data["moe_reg_no"]):
+            form_error = "Please enter your Ministry of Education registration / EMIS number (e.g. ME/22/1045)."
+        elif not _UG_NIN_RE.fullmatch(form_data["contact_nid"]):
+            form_error = "Please enter a valid Uganda National ID (NIN) for the authorized contact (e.g. CM90012104ABCD)."
         elif phone_err:
             form_error = phone_err
         else:
-            try:
-                approx_num = max(1, int(form_data["approx_students"]))
-            except ValueError:
-                approx_num = 300
-            req_obj = SchoolOnboardingRequest.objects.create(
-                school_name=form_data["school_name"],
-                district=form_data["district"],
-                approx_students=approx_num,
-                contact_name=form_data["contact_name"],
-                contact_role=form_data["contact_role"],
-                contact_phone=normalized_phone,
-                contact_email=form_data["contact_email"],
-                notes=form_data["notes"],
-            )
-            submitted_ref = str(req_obj.id)[:8].upper()
-            form_data = {}
+            otp_key, cooldown_key = _school_otp_cache_keys(normalized_phone)
+            otp_record = cache.get(otp_key)
+            otp_code = form_data["otp_code"]
+            if not otp_record:
+                form_error = "Please verify your phone number: click 'Send SMS Code' and enter the 6-digit OTP."
+            elif otp_record.get("attempts", 0) >= SCHOOL_OTP_MAX_ATTEMPTS:
+                cache.delete(otp_key)
+                form_error = "Too many incorrect OTP attempts. Please request a new SMS code."
+            elif not (otp_code.isdigit() and len(otp_code) == 6 and check_password(otp_code, otp_record["otp_hash"])):
+                attempts = otp_record.get("attempts", 0) + 1
+                if attempts >= SCHOOL_OTP_MAX_ATTEMPTS:
+                    cache.delete(otp_key)
+                    form_error = "Too many incorrect OTP attempts. Please request a new SMS code."
+                else:
+                    otp_record["attempts"] = attempts
+                    cache.set(otp_key, otp_record, timeout=SCHOOL_OTP_TTL_SECONDS)
+                    form_error = (
+                        f"Incorrect 6-digit SMS verification code "
+                        f"({SCHOOL_OTP_MAX_ATTEMPTS - attempts} attempt(s) remaining)."
+                    )
+            else:
+                cache.delete(otp_key)
+                cache.delete(cooldown_key)
+                try:
+                    approx_num = max(1, int(form_data["approx_students"]))
+                except ValueError:
+                    approx_num = 300
+                req_obj = SchoolOnboardingRequest.objects.create(
+                    school_name=form_data["school_name"],
+                    school_type=form_data["school_type"],
+                    moe_reg_no=form_data["moe_reg_no"],
+                    district=form_data["district"],
+                    approx_students=approx_num,
+                    contact_name=form_data["contact_name"],
+                    contact_role=form_data["contact_role"],
+                    contact_nid=form_data["contact_nid"],
+                    contact_phone=normalized_phone,
+                    phone_verified=True,
+                    contact_email=form_data["contact_email"],
+                    notes=form_data["notes"],
+                )
+                submitted_ref = str(req_obj.id)[:8].upper()
+                form_data = {}
 
     return render(
         request,
@@ -1243,6 +1342,7 @@ def school_register_page(request):
         {
             "districts": UGANDA_DISTRICTS,
             "student_bands": STUDENT_COUNT_BANDS,
+            "school_types": SchoolOnboardingRequest.SCHOOL_TYPE_CHOICES,
             "submitted_ref": submitted_ref,
             "form_error": form_error,
             "form_data": form_data,

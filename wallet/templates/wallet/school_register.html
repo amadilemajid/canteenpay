@@ -51,6 +51,16 @@
             margin-bottom: 16px; padding: 12px; border-radius: 8px;
             background: #fef2f2; color: #991b1b; border: 1px solid #f87171; font-weight: 600;
         }
+        .field-hint { font-size: 0.78rem; color: var(--muted); margin-top: 4px; }
+        .phone-row { display: flex; gap: 8px; align-items: stretch; }
+        .phone-row input { flex: 1; }
+        .otp-btn {
+            padding: 0 14px; border: none; border-radius: 8px;
+            background: #1e40af; color: #fff; font-weight: 700;
+            font-size: 0.85rem; cursor: pointer; white-space: nowrap;
+        }
+        .otp-btn:disabled { opacity: 0.6; cursor: not-allowed; }
+        .otp-status { font-size: 0.82rem; font-weight: 600; margin-top: 6px; display: none; }
     </style>
 </head>
 <body>
@@ -85,6 +95,17 @@
         <label for="school_name">School Name</label>
         <input type="text" id="school_name" name="school_name" value="{{ form_data.school_name|default:'' }}" placeholder="e.g. Aringa Secondary School" required>
 
+        <label for="school_type">School Type</label>
+        <select id="school_type" name="school_type" required>
+            {% for val, label in school_types %}
+            <option value="{{ val }}" {% if form_data.school_type == val %}selected{% endif %}>{{ label }}</option>
+            {% endfor %}
+        </select>
+
+        <label for="moe_reg_no">Ministry of Education Reg. / EMIS No.</label>
+        <input type="text" id="moe_reg_no" name="moe_reg_no" value="{{ form_data.moe_reg_no|default:'' }}" placeholder="e.g. ME/22/1045 or EMIS-104523" required>
+        <div class="field-hint">Official MoES licence or EMIS registration number</div>
+
         <label for="district">District</label>
         <select id="district" name="district" required>
             <option value="">-- Select District --</option>
@@ -100,27 +121,38 @@
             {% endfor %}
         </select>
 
-        <label for="contact_name">Contact Person Full Name</label>
+        <label for="contact_name">Authorized Contact Full Name</label>
         <input type="text" id="contact_name" name="contact_name" value="{{ form_data.contact_name|default:'' }}" placeholder="e.g. Mr. Okello Moses" required>
 
         <label for="contact_role">Role at School</label>
         <select id="contact_role" name="contact_role" required>
-            <option value="School Bursar">School Bursar</option>
-            <option value="Headteacher / Principal">Headteacher / Principal</option>
-            <option value="School Director">School Director</option>
-            <option value="Canteen Manager">Canteen Manager</option>
+            <option value="School Bursar" {% if form_data.contact_role == "School Bursar" %}selected{% endif %}>School Bursar</option>
+            <option value="Headteacher / Principal" {% if form_data.contact_role == "Headteacher / Principal" %}selected{% endif %}>Headteacher / Principal</option>
+            <option value="School Director" {% if form_data.contact_role == "School Director" %}selected{% endif %}>School Director</option>
+            <option value="Canteen Manager" {% if form_data.contact_role == "Canteen Manager" %}selected{% endif %}>Canteen Manager</option>
         </select>
 
-        <label for="contact_phone">Uganda Phone / WhatsApp Number</label>
-        <input type="tel" id="contact_phone" name="contact_phone" value="{{ form_data.contact_phone|default:'' }}" placeholder="e.g. 0772123456" required>
+        <label for="contact_nid">Contact Person Uganda National ID (NIN)</label>
+        <input type="text" id="contact_nid" name="contact_nid" value="{{ form_data.contact_nid|default:'' }}" placeholder="e.g. CM90012104ABCD" maxlength="20" required>
+        <div class="field-hint">14-character NIN for AML / school KYC verification</div>
 
-        <label for="contact_email">Official Email (Optional)</label>
+        <label for="contact_phone">Uganda Phone / WhatsApp Number (OTP Verified)</label>
+        <div class="phone-row">
+            <input type="tel" id="contact_phone" name="contact_phone" value="{{ form_data.contact_phone|default:'' }}" placeholder="e.g. 0772123456" required>
+            <button type="button" id="sendOtpBtn" class="otp-btn" onclick="sendRegistrationOtp()">Send SMS Code</button>
+        </div>
+        <div id="otpStatus" class="otp-status"></div>
+
+        <label for="otp_code">6-Digit SMS Verification Code</label>
+        <input type="text" id="otp_code" name="otp_code" value="{{ form_data.otp_code|default:'' }}" placeholder="Enter 6-digit code from SMS" inputmode="numeric" maxlength="6" autocomplete="one-time-code" required>
+
+        <label for="contact_email">Official Email (Optional — needed for Stage 2 bank setup link)</label>
         <input type="email" id="contact_email" name="contact_email" value="{{ form_data.contact_email|default:'' }}" placeholder="e.g. bursar@school.ac.ug">
 
         <label for="notes">Additional Notes (Optional)</label>
         <textarea id="notes" name="notes" rows="3" placeholder="e.g. Looking to start next term with 450 boarding students.">{{ form_data.notes|default:'' }}</textarea>
 
-        <button type="submit" class="submit-btn">Submit School Partnership Request →</button>
+        <button type="submit" class="submit-btn">Verify &amp; Submit School Partnership Request →</button>
     </form>
 </div>
 
@@ -138,6 +170,64 @@ function toggleTheme() { applyTheme(document.documentElement.getAttribute("data-
     const prefersDark = saved ? saved === "dark" : window.matchMedia("(prefers-color-scheme: dark)").matches;
     applyTheme(prefersDark);
 })();
+
+let otpCooldownTimer = null;
+async function sendRegistrationOtp() {
+    const phoneInput = document.getElementById("contact_phone");
+    const btn = document.getElementById("sendOtpBtn");
+    const statusEl = document.getElementById("otpStatus");
+    const csrfEl = document.querySelector("[name=csrfmiddlewaretoken]");
+    const phone = phoneInput.value.trim();
+
+    statusEl.style.display = "block";
+    if (!phone) {
+        statusEl.style.color = "#dc2626";
+        statusEl.textContent = "Enter your Uganda phone number first.";
+        phoneInput.focus();
+        return;
+    }
+
+    btn.disabled = true;
+    btn.textContent = "Sending…";
+    try {
+        const res = await fetch("{% url 'send_school_registration_otp' %}", {
+            method: "POST",
+            headers: {
+                "Content-Type": "application/json",
+                "X-CSRFToken": csrfEl ? csrfEl.value : "",
+            },
+            body: JSON.stringify({ contact_phone: phone }),
+        });
+        const data = await res.json();
+        if (res.ok) {
+            statusEl.style.color = "#059669";
+            statusEl.textContent = `✓ ${data.message}`;
+            document.getElementById("otp_code").focus();
+            let left = 45;
+            if (otpCooldownTimer) clearInterval(otpCooldownTimer);
+            otpCooldownTimer = setInterval(() => {
+                left -= 1;
+                if (left <= 0) {
+                    clearInterval(otpCooldownTimer);
+                    btn.disabled = false;
+                    btn.textContent = "Resend Code";
+                } else {
+                    btn.textContent = `Wait ${left}s`;
+                }
+            }, 1000);
+        } else {
+            statusEl.style.color = "#dc2626";
+            statusEl.textContent = `✗ ${data.error || "Could not send SMS code."}`;
+            btn.disabled = false;
+            btn.textContent = "Send SMS Code";
+        }
+    } catch (_) {
+        statusEl.style.color = "#dc2626";
+        statusEl.textContent = "Network error while sending SMS code.";
+        btn.disabled = false;
+        btn.textContent = "Send SMS Code";
+    }
+}
 </script>
 </body>
 </html>

@@ -50,6 +50,7 @@ from .models import (
     WalletTopUp,
 )
 from .sms_service import (
+    is_live_sms_configured,
     is_valid_phone,
     send_canteen_purchase_sms,
     send_low_balance_alert_sms,
@@ -1521,11 +1522,39 @@ def send_school_registration_otp(request):
         {"otp_hash": make_password(otp_code), "attempts": 0},
         timeout=SCHOOL_OTP_TTL_SECONDS,
     )
-    send_school_otp_sms(normalized_phone, otp_code)
+    delivery = send_school_otp_sms(normalized_phone, otp_code)
+
+    if is_live_sms_configured():
+        if not delivery:
+            cache.delete(otp_key)
+            cache.delete(cooldown_key)
+            return JsonResponse(
+                {"error": "SMS gateway could not deliver the verification code. Please check your phone number and try again."},
+                status=502,
+            )
+        return JsonResponse(
+            {
+                "status": "OTP_SENT",
+                "mode": "LIVE",
+                "message": f"6-digit verification code sent via SMS to {raw_phone}. Valid for 10 minutes.",
+            },
+            status=200,
+        )
+
+    if getattr(settings, "LIVE_PAYMENTS_ENABLED", False):
+        cache.delete(otp_key)
+        cache.delete(cooldown_key)
+        return JsonResponse(
+            {"error": "Live SMS gateway (AT_USERNAME / AT_API_KEY) is not configured yet. Contact CanteenPay support."},
+            status=503,
+        )
+
     return JsonResponse(
         {
             "status": "OTP_SENT",
-            "message": f"6-digit verification code sent via SMS to {raw_phone}. Valid for 10 minutes.",
+            "mode": "SANDBOX",
+            "sandbox_otp": otp_code,
+            "message": f"Sandbox Mode (live Africa's Talking SMS not configured yet): enter verification code {otp_code} below.",
         },
         status=200,
     )
@@ -1602,34 +1631,34 @@ def school_register_page(request):
             if not nin_result["ok"]:
                 initial_step = 2
                 form_error = f"Step 2: {nin_result['message']}"
-            elif not consent_accepted:
-                initial_step = 2
-                form_error = "Step 2: Please accept the CanteenPay Uganda Terms, PDPA Privacy Notice & KYC verification consent."
             elif phone_err:
                 initial_step = 3
                 form_error = f"Step 3: {phone_err}"
+            elif not consent_accepted:
+                initial_step = 3
+                form_error = "Step 3: Please accept the CanteenPay Uganda Terms, PDPA Privacy Notice & KYC verification consent."
             else:
                 otp_key, cooldown_key = _school_otp_cache_keys(normalized_phone)
                 otp_record = cache.get(otp_key)
                 otp_code = form_data["otp_code"]
                 if not otp_record:
-                    initial_step = 3
-                    form_error = "Step 3: Please verify your phone number: click 'Send SMS Code' and enter the 6-digit OTP."
+                    initial_step = 4
+                    form_error = "Step 4: Please request a 6-digit SMS verification code and enter it below."
                 elif otp_record.get("attempts", 0) >= SCHOOL_OTP_MAX_ATTEMPTS:
                     cache.delete(otp_key)
-                    initial_step = 3
-                    form_error = "Step 3: Too many incorrect OTP attempts. Please request a new SMS code."
+                    initial_step = 4
+                    form_error = "Step 4: Too many incorrect OTP attempts. Please request a new SMS code."
                 elif not (otp_code.isdigit() and len(otp_code) == 6 and check_password(otp_code, otp_record["otp_hash"])):
                     attempts = otp_record.get("attempts", 0) + 1
-                    initial_step = 3
+                    initial_step = 4
                     if attempts >= SCHOOL_OTP_MAX_ATTEMPTS:
                         cache.delete(otp_key)
-                        form_error = "Step 3: Too many incorrect OTP attempts. Please request a new SMS code."
+                        form_error = "Step 4: Too many incorrect OTP attempts. Please request a new SMS code."
                     else:
                         otp_record["attempts"] = attempts
                         cache.set(otp_key, otp_record, timeout=SCHOOL_OTP_TTL_SECONDS)
                         form_error = (
-                            f"Step 3: Incorrect 6-digit SMS verification code "
+                            f"Step 4: Incorrect 6-digit SMS verification code "
                             f"({SCHOOL_OTP_MAX_ATTEMPTS - attempts} attempt(s) remaining)."
                         )
                 else:

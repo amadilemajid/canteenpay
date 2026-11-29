@@ -3,7 +3,7 @@
 {% block nav_schools %}active{% endblock %}
 {% block extra_style %}
     <style>
-        .card { max-width: 540px; margin: 0 auto; background: var(--card); padding: 24px; border-radius: 12px; box-shadow: 0 4px 12px rgba(0,0,0,0.08); }
+        .card { max-width: 580px; margin: 0 auto; background: var(--card); padding: 24px; border-radius: 12px; box-shadow: 0 4px 12px rgba(0,0,0,0.08); }
         h2 { margin-top: 0; font-size: 1.35rem; }
         label { display: block; font-weight: 600; margin: 13px 0 5px; font-size: 0.9rem; }
         input, select, textarea {
@@ -12,12 +12,16 @@
         }
         input:focus, select:focus, textarea:focus { outline: 2px solid #10b981; border-color: #10b981; }
         .stepper {
-            display: grid; grid-template-columns: repeat(3, 1fr); gap: 8px; margin: 16px 0 20px;
+            display: grid; grid-template-columns: repeat(5, 1fr); gap: 6px; margin: 16px 0 20px;
+        }
+        @media (max-width: 560px) {
+            .stepper { grid-template-columns: repeat(5, 1fr); gap: 4px; }
+            .step-pill { font-size: 0.68rem !important; padding: 7px 4px !important; }
         }
         .step-pill {
-            padding: 8px 10px; border-radius: 8px; font-size: 0.78rem; font-weight: 700;
+            padding: 8px 6px; border-radius: 8px; font-size: 0.74rem; font-weight: 700;
             text-align: center; border: 1px solid var(--border); color: var(--muted); background: var(--input-bg);
-            cursor: pointer;
+            cursor: pointer; line-height: 1.25;
         }
         .step-pill.active { background: #059669; color: #fff; border-color: #059669; }
         .step-pill.done { background: var(--badge-bg); color: var(--badge-txt); border-color: var(--badge-brd); }
@@ -26,8 +30,9 @@
         .step-actions { display: flex; gap: 10px; margin-top: 18px; }
         .btn-next, button.submit-btn {
             flex: 1; padding: 13px; border: none; border-radius: 8px;
-            background: #059669; color: #fff; font-weight: 700; font-size: 0.98rem; cursor: pointer;
+            background: #059669; color: #fff; font-weight: 700; font-size: 0.96rem; cursor: pointer;
         }
+        .btn-next:disabled, button.submit-btn:disabled { opacity: 0.6; cursor: not-allowed; }
         .btn-back {
             padding: 13px 16px; border: 1px solid var(--border); border-radius: 8px;
             background: var(--input-bg); color: var(--text); font-weight: 700; font-size: 0.92rem; cursor: pointer;
@@ -41,28 +46,41 @@
             background: #fef2f2; color: #991b1b; border: 1px solid #f87171; font-weight: 600;
         }
         .field-hint { font-size: 0.78rem; color: var(--muted); margin-top: 4px; }
-        .inline-row { display: flex; gap: 8px; align-items: stretch; }
-        .inline-row input { flex: 1; }
-        .action-btn {
-            padding: 0 14px; border: none; border-radius: 8px;
-            background: #1e40af; color: #fff; font-weight: 700;
-            font-size: 0.84rem; cursor: pointer; white-space: nowrap;
+        .verify-status {
+            font-size: 0.83rem; font-weight: 600; margin-top: 8px; padding: 9px 11px;
+            border-radius: 8px; display: none; line-height: 1.45;
+            background: var(--input-bg); border: 1px solid var(--border);
         }
-        .action-btn:disabled { opacity: 0.6; cursor: not-allowed; }
-        .verify-status { font-size: 0.82rem; font-weight: 600; margin-top: 6px; display: none; line-height: 1.4; }
         .consent-box {
             margin-top: 14px; padding: 12px; border-radius: 8px;
             border: 1px solid var(--border); background: var(--badge-bg); color: var(--badge-txt);
             display: flex; gap: 10px; align-items: flex-start; font-size: 0.83rem; line-height: 1.45;
         }
         .consent-box input[type="checkbox"] { width: auto; margin-top: 3px; flex-shrink: 0; }
+        .resend-link {
+            background: none; border: none; padding: 0; margin-top: 10px;
+            color: var(--accent); font-weight: 700; font-size: 0.85rem; cursor: pointer;
+            text-decoration: underline;
+        }
+        .resend-link:disabled { color: var(--muted); text-decoration: none; cursor: not-allowed; }
+        .review-grid {
+            border: 1px solid var(--border); border-radius: 10px; padding: 14px 16px;
+            background: var(--input-bg); display: grid; gap: 8px; font-size: 0.9rem;
+        }
+        .review-row {
+            display: flex; justify-content: space-between; gap: 12px;
+            border-bottom: 1px dashed var(--border); padding-bottom: 6px;
+        }
+        .review-row:last-child { border-bottom: none; padding-bottom: 0; }
+        .review-row span { color: var(--muted); }
+        .review-row strong { text-align: right; color: var(--text); }
     </style>
 {% endblock %}
 {% block content %}
 <div class="card">
     <h2>Onboard Your School to CanteenPay</h2>
     <p style="color:var(--muted); font-size:0.9rem; margin-bottom:10px;">
-        Headteachers, Bursars, and Directors: complete KYC Stage 1 in 3 quick steps to set up direct bank settlement and QR wallet cards.
+        Headteachers, Bursars, and Directors: complete KYC Stage 1 in 5 guided steps to set up direct bank settlement and QR wallet cards.
     </p>
 
     {% if submitted_ref %}
@@ -77,15 +95,17 @@
     <div class="err-box" id="clientErrBox" style="display:none;"></div>
 
     <div class="stepper" role="tablist" aria-label="Registration steps">
-        <div class="step-pill active" id="pill-1" onclick="goStep(1)">1. School &amp; MoES</div>
-        <div class="step-pill" id="pill-2" onclick="goStep(2)">2. Officer KYC &amp; NIN</div>
-        <div class="step-pill" id="pill-3" onclick="goStep(3)">3. SMS OTP &amp; Submit</div>
+        <div class="step-pill active" id="pill-1" onclick="jumpStep(1)">1. School</div>
+        <div class="step-pill" id="pill-2" onclick="jumpStep(2)">2. Officer &amp; NIN</div>
+        <div class="step-pill" id="pill-3" onclick="jumpStep(3)">3. Contact &amp; Terms</div>
+        <div class="step-pill" id="pill-4" onclick="jumpStep(4)">4. SMS Code</div>
+        <div class="step-pill" id="pill-5" onclick="jumpStep(5)">5. Review</div>
     </div>
 
     <form method="post" id="schoolRegForm">
         {% csrf_token %}
 
-        <!-- ── STEP 1: School Identity & Licensing ── -->
+        <!-- ── STEP 1: School Identity & MoES Licensing ── -->
         <div class="wizard-step active" id="step-1">
             <label for="school_name">School Name</label>
             <input type="text" id="school_name" name="school_name" value="{{ form_data.school_name|default:'' }}" placeholder="e.g. Aringa Secondary School" required>
@@ -117,11 +137,11 @@
             </select>
 
             <div class="step-actions">
-                <button type="button" class="btn-next" onclick="nextFromStep(1)">Next: Officer KYC &amp; NIN →</button>
+                <button type="button" class="btn-next" onclick="nextFromStep(1)">Next: Officer &amp; NIN →</button>
             </div>
         </div>
 
-        <!-- ── STEP 2: Authorized Officer KYC, NIRA Check & PDPA Consent ── -->
+        <!-- ── STEP 2: Authorized Officer & Automatic NIN Sync ── -->
         <div class="wizard-step" id="step-2">
             <label for="contact_name">Authorized Contact Full Name</label>
             <input type="text" id="contact_name" name="contact_name" value="{{ form_data.contact_name|default:'' }}" placeholder="e.g. Mr. Okello Moses" required>
@@ -135,12 +155,27 @@
             </select>
 
             <label for="contact_nid">Contact Person Uganda National ID (NIN)</label>
-            <div class="inline-row">
-                <input type="text" id="contact_nid" name="contact_nid" value="{{ form_data.contact_nid|default:'' }}" placeholder="e.g. CM90012104ABCD" maxlength="20" onblur="verifyNinCheck()" required>
-                <button type="button" id="verifyNinBtn" class="action-btn" onclick="verifyNinCheck()">Verify NIN</button>
-            </div>
-            <div class="field-hint">14-character Uganda NIN (CM/CF/PM/PF + birth year)</div>
+            <input type="text" id="contact_nid" name="contact_nid" value="{{ form_data.contact_nid|default:'' }}" placeholder="e.g. CM90012104ABCD" maxlength="20" oninput="onNinTyping()" onblur="verifyNinCheck()" required>
+            <div class="field-hint">14-character Uganda NIN (CM/CF/PM/PF + birth year) — verified automatically</div>
             <div id="ninStatus" class="verify-status"></div>
+
+            <div class="step-actions">
+                <button type="button" class="btn-back" onclick="goStep(1)">← Back</button>
+                <button type="button" class="btn-next" id="step2NextBtn" onclick="nextFromStep(2)">Next: Contact &amp; Terms →</button>
+            </div>
+        </div>
+
+        <!-- ── STEP 3: Contact Phone, Email & PDPA Consent (Auto-sends OTP on Next) ── -->
+        <div class="wizard-step" id="step-3">
+            <label for="contact_phone">Uganda Phone / WhatsApp Number</label>
+            <input type="tel" id="contact_phone" name="contact_phone" value="{{ form_data.contact_phone|default:'' }}" placeholder="e.g. 0772123456" required>
+            <div class="field-hint">A 6-digit SMS verification code will be sent automatically to this number in the next step.</div>
+
+            <label for="contact_email">Official Email (Recommended — receives Stage 2 bank setup link)</label>
+            <input type="email" id="contact_email" name="contact_email" value="{{ form_data.contact_email|default:'' }}" placeholder="e.g. bursar@school.ac.ug">
+
+            <label for="notes">Additional Notes (Optional)</label>
+            <textarea id="notes" name="notes" rows="2" placeholder="e.g. Looking to start next term with 450 boarding students.">{{ form_data.notes|default:'' }}</textarea>
 
             <label class="consent-box">
                 <input type="checkbox" id="consent_accepted" name="consent_accepted" {% if form_data.consent_accepted %}checked{% endif %} required>
@@ -150,32 +185,46 @@
             </label>
 
             <div class="step-actions">
-                <button type="button" class="btn-back" onclick="goStep(1)">← Back</button>
-                <button type="button" class="btn-next" onclick="nextFromStep(2)">Next: Phone OTP →</button>
+                <button type="button" class="btn-back" onclick="goStep(2)">← Back</button>
+                <button type="button" class="btn-next" id="step3NextBtn" onclick="nextFromStep(3)">Next: Verify Phone →</button>
             </div>
         </div>
 
-        <!-- ── STEP 3: Phone OTP Verification & Submission ── -->
-        <div class="wizard-step" id="step-3">
-            <label for="contact_phone">Uganda Phone / WhatsApp Number (OTP Verified)</label>
-            <div class="inline-row">
-                <input type="tel" id="contact_phone" name="contact_phone" value="{{ form_data.contact_phone|default:'' }}" placeholder="e.g. 0772123456" required>
-                <button type="button" id="sendOtpBtn" class="action-btn" onclick="sendRegistrationOtp()">Send SMS Code</button>
+        <!-- ── STEP 4: Automatic SMS OTP Verification ── -->
+        <div class="wizard-step" id="step-4">
+            <div id="otpStatus" class="verify-status" style="display:block; margin-top:0; margin-bottom:12px;">
+                ⏳ Waiting to send SMS verification code…
             </div>
-            <div id="otpStatus" class="verify-status"></div>
 
-            <label for="otp_code">6-Digit SMS Verification Code</label>
-            <input type="text" id="otp_code" name="otp_code" value="{{ form_data.otp_code|default:'' }}" placeholder="Enter 6-digit code from SMS" inputmode="numeric" maxlength="6" autocomplete="one-time-code" required>
-
-            <label for="contact_email">Official Email (Recommended — receives Stage 2 bank setup link)</label>
-            <input type="email" id="contact_email" name="contact_email" value="{{ form_data.contact_email|default:'' }}" placeholder="e.g. bursar@school.ac.ug">
-
-            <label for="notes">Additional Notes (Optional)</label>
-            <textarea id="notes" name="notes" rows="3" placeholder="e.g. Looking to start next term with 450 boarding students.">{{ form_data.notes|default:'' }}</textarea>
+            <label for="otp_code">Enter 6-Digit Verification Code</label>
+            <input type="text" id="otp_code" name="otp_code" value="{{ form_data.otp_code|default:'' }}" placeholder="Enter 6-digit code" inputmode="numeric" maxlength="6" autocomplete="one-time-code" required>
+            <button type="button" id="resendOtpBtn" class="resend-link" onclick="sendRegistrationOtp(true)">Resend SMS code</button>
 
             <div class="step-actions">
-                <button type="button" class="btn-back" onclick="goStep(2)">← Back</button>
-                <button type="submit" class="submit-btn">Verify &amp; Submit Request →</button>
+                <button type="button" class="btn-back" onclick="goStep(3)">← Change Phone</button>
+                <button type="button" class="btn-next" onclick="nextFromStep(4)">Next: Review &amp; Submit →</button>
+            </div>
+        </div>
+
+        <!-- ── STEP 5: Final Review & Submit ── -->
+        <div class="wizard-step" id="step-5">
+            <h3 style="margin:0 0 10px; font-size:1.05rem;">Review School Onboarding Details</h3>
+            <div class="review-grid" id="reviewGrid">
+                <div class="review-row"><span>School Name</span><strong id="revSchool">—</strong></div>
+                <div class="review-row"><span>School Type</span><strong id="revType">—</strong></div>
+                <div class="review-row"><span>MoES / EMIS No.</span><strong id="revMoe">—</strong></div>
+                <div class="review-row"><span>District</span><strong id="revDistrict">—</strong></div>
+                <div class="review-row"><span>Contact Officer</span><strong id="revOfficer">—</strong></div>
+                <div class="review-row"><span>Uganda NIN</span><strong id="revNin">—</strong></div>
+                <div class="review-row"><span>Phone (OTP Entered)</span><strong id="revPhone">—</strong></div>
+                <div class="review-row"><span>Official Email</span><strong id="revEmail">—</strong></div>
+                <div class="review-row"><span>PDPA Consent</span><strong id="revConsent">—</strong></div>
+            </div>
+            <div class="field-hint" style="margin-top:8px;">Click Submit below to log your application for Stage 1 approval.</div>
+
+            <div class="step-actions">
+                <button type="button" class="btn-back" onclick="goStep(4)">← Back</button>
+                <button type="submit" class="submit-btn">Confirm &amp; Submit Application →</button>
             </div>
         </div>
     </form>
@@ -184,6 +233,13 @@
 {% block extra_script %}
 <script>
 let currentStep = Number("{{ initial_step|default:1 }}") || 1;
+let ninDebounceTimer = null;
+let lastCheckedNin = "";
+let lastNinOk = false;
+let lastNinSummary = "";
+let otpSentForPhone = "";
+let otpCooldownTimer = null;
+let otpCooldownLeft = 0;
 
 function showClientError(msg) {
     const box = document.getElementById("clientErrBox");
@@ -195,13 +251,185 @@ function showClientError(msg) {
 function goStep(stepNum) {
     showClientError("");
     currentStep = stepNum;
-    [1, 2, 3].forEach((n) => {
+    [1, 2, 3, 4, 5].forEach((n) => {
         document.getElementById(`step-${n}`).classList.toggle("active", n === stepNum);
         const pill = document.getElementById(`pill-${n}`);
         pill.classList.remove("active", "done");
         if (n === stepNum) pill.classList.add("active");
         else if (n < stepNum) pill.classList.add("done");
     });
+    if (stepNum === 5) populateReview();
+}
+
+function jumpStep(targetStep) {
+    if (targetStep <= currentStep) {
+        goStep(targetStep);
+        return;
+    }
+    if (targetStep === currentStep + 1) {
+        nextFromStep(currentStep);
+    }
+}
+
+function populateReview() {
+    document.getElementById("revSchool").textContent = document.getElementById("school_name").value.trim() || "—";
+    const typeSel = document.getElementById("school_type");
+    document.getElementById("revType").textContent = typeSel.options[typeSel.selectedIndex]?.text || "—";
+    document.getElementById("revMoe").textContent = document.getElementById("moe_reg_no").value.trim() || "—";
+    document.getElementById("revDistrict").textContent = document.getElementById("district").value.trim() || "—";
+    const cName = document.getElementById("contact_name").value.trim();
+    const cRole = document.getElementById("contact_role").value.trim();
+    document.getElementById("revOfficer").textContent = `${cName} (${cRole})`;
+    const ninVal = document.getElementById("contact_nid").value.trim().toUpperCase();
+    document.getElementById("revNin").textContent = lastNinSummary ? `${ninVal} · ${lastNinSummary}` : ninVal;
+    const phone = document.getElementById("contact_phone").value.trim();
+    const otp = document.getElementById("otp_code").value.trim();
+    document.getElementById("revPhone").textContent = `${phone} (Code: ${otp})`;
+    document.getElementById("revEmail").textContent = document.getElementById("contact_email").value.trim() || "Not provided";
+    document.getElementById("revConsent").textContent = document.getElementById("consent_accepted").checked ? "Accepted (PDPA 2019)" : "Not accepted";
+}
+
+function onNinTyping() {
+    clearTimeout(ninDebounceTimer);
+    const cleaned = document.getElementById("contact_nid").value.replace(/[\s-]+/g, "").toUpperCase();
+    if (cleaned.length >= 14) {
+        ninDebounceTimer = setTimeout(() => verifyNinCheck(), 250);
+    } else {
+        lastCheckedNin = "";
+        lastNinOk = false;
+        const statusEl = document.getElementById("ninStatus");
+        if (!cleaned) statusEl.style.display = "none";
+    }
+}
+
+async function verifyNinCheck() {
+    const ninInput = document.getElementById("contact_nid");
+    const nameInput = document.getElementById("contact_name");
+    const statusEl = document.getElementById("ninStatus");
+    const csrfEl = document.querySelector("[name=csrfmiddlewaretoken]");
+    const nin = ninInput.value.replace(/[\s-]+/g, "").toUpperCase();
+
+    if (!nin) {
+        statusEl.style.display = "none";
+        lastCheckedNin = "";
+        lastNinOk = false;
+        return false;
+    }
+    if (nin === lastCheckedNin && lastNinOk) {
+        return true;
+    }
+
+    statusEl.style.display = "block";
+    statusEl.style.color = "#2563eb";
+    statusEl.textContent = "⏳ Verifying NIN format & syncing with NIRA…";
+
+    try {
+        const res = await fetch("{% url 'verify_school_nin_api' %}", {
+            method: "POST",
+            headers: {
+                "Content-Type": "application/json",
+                "X-CSRFToken": csrfEl ? csrfEl.value : "",
+            },
+            body: JSON.stringify({
+                contact_nid: nin,
+                contact_name: nameInput.value.trim(),
+            }),
+        });
+        const data = await res.json();
+        if (res.ok && data.ok) {
+            ninInput.value = data.nin || nin;
+            lastCheckedNin = ninInput.value;
+            lastNinOk = true;
+            lastNinSummary = data.verified ? "NIRA Verified" : "Format Valid (Stage 2 review)";
+            statusEl.style.color = data.verified ? "#059669" : "#d97706";
+            statusEl.textContent = (data.verified ? "✓ " : "ℹ️ ") + data.message;
+            return true;
+        }
+        lastCheckedNin = nin;
+        lastNinOk = false;
+        lastNinSummary = "Rejected";
+        statusEl.style.color = "#dc2626";
+        statusEl.textContent = `✗ ${data.message || data.error || "Invalid Uganda NIN."}`;
+        return false;
+    } catch (_) {
+        statusEl.style.color = "#dc2626";
+        statusEl.textContent = "Network error while checking NIN.";
+        return false;
+    }
+}
+
+async function sendRegistrationOtp(forceResend = false) {
+    const phoneInput = document.getElementById("contact_phone");
+    const resendBtn = document.getElementById("resendOtpBtn");
+    const statusEl = document.getElementById("otpStatus");
+    const csrfEl = document.querySelector("[name=csrfmiddlewaretoken]");
+    const phone = phoneInput.value.trim();
+
+    statusEl.style.display = "block";
+    if (!phone) {
+        statusEl.style.color = "#dc2626";
+        statusEl.textContent = "Enter your Uganda phone number first.";
+        return false;
+    }
+
+    if (!forceResend && otpSentForPhone === phone) {
+        return true;
+    }
+
+    statusEl.style.color = "#2563eb";
+    statusEl.textContent = `⏳ Sending 6-digit verification code to ${phone}…`;
+    resendBtn.disabled = true;
+
+    try {
+        const res = await fetch("{% url 'send_school_registration_otp' %}", {
+            method: "POST",
+            headers: {
+                "Content-Type": "application/json",
+                "X-CSRFToken": csrfEl ? csrfEl.value : "",
+            },
+            body: JSON.stringify({ contact_phone: phone }),
+        });
+        const data = await res.json();
+        if (res.ok) {
+            otpSentForPhone = phone;
+            if (data.mode === "SANDBOX" && data.sandbox_otp) {
+                statusEl.style.color = "#92400e";
+                statusEl.textContent = `⚠️ ${data.message}`;
+            } else {
+                statusEl.style.color = "#059669";
+                statusEl.textContent = `✓ ${data.message}`;
+            }
+            startResendCooldown(45);
+            return true;
+        }
+        statusEl.style.color = "#dc2626";
+        statusEl.textContent = `✗ ${data.error || "Could not send SMS code."}`;
+        if (otpCooldownLeft <= 0) resendBtn.disabled = false;
+        return false;
+    } catch (_) {
+        statusEl.style.color = "#dc2626";
+        statusEl.textContent = "Network error while sending SMS code.";
+        if (otpCooldownLeft <= 0) resendBtn.disabled = false;
+        return false;
+    }
+}
+
+function startResendCooldown(seconds) {
+    const resendBtn = document.getElementById("resendOtpBtn");
+    otpCooldownLeft = seconds;
+    if (otpCooldownTimer) clearInterval(otpCooldownTimer);
+    resendBtn.disabled = true;
+    resendBtn.textContent = `Resend SMS code in ${otpCooldownLeft}s`;
+    otpCooldownTimer = setInterval(() => {
+        otpCooldownLeft -= 1;
+        if (otpCooldownLeft <= 0) {
+            clearInterval(otpCooldownTimer);
+            resendBtn.disabled = false;
+            resendBtn.textContent = "Resend SMS code";
+        } else {
+            resendBtn.textContent = `Resend SMS code in ${otpCooldownLeft}s`;
+        }
+    }, 1000);
 }
 
 async function nextFromStep(stepNum) {
@@ -220,7 +448,6 @@ async function nextFromStep(stepNum) {
     if (stepNum === 2) {
         const cName = document.getElementById("contact_name").value.trim();
         const nin = document.getElementById("contact_nid").value.trim();
-        const consent = document.getElementById("consent_accepted").checked;
         if (!cName) {
             showClientError("Step 2: Enter the authorized contact person's full name.");
             return;
@@ -229,117 +456,47 @@ async function nextFromStep(stepNum) {
             showClientError("Step 2: Enter the officer's 14-character Uganda National ID (NIN).");
             return;
         }
+        const btn = document.getElementById("step2NextBtn");
+        btn.disabled = true;
         const okNin = await verifyNinCheck();
-        if (!okNin) return;
-        if (!consent) {
-            showClientError("Step 2: Please accept the PDPA Privacy & KYC Consent checkbox to continue.");
-            return;
-        }
-        goStep(3);
-    }
-}
-
-async function verifyNinCheck() {
-    const ninInput = document.getElementById("contact_nid");
-    const nameInput = document.getElementById("contact_name");
-    const statusEl = document.getElementById("ninStatus");
-    const btn = document.getElementById("verifyNinBtn");
-    const csrfEl = document.querySelector("[name=csrfmiddlewaretoken]");
-    const nin = ninInput.value.trim();
-
-    if (!nin) { statusEl.style.display = "none"; return false; }
-
-    statusEl.style.display = "block";
-    statusEl.style.color = "#2563eb";
-    statusEl.textContent = "⏳ Verifying NIN format & checking NIRA registry…";
-    btn.disabled = true;
-
-    try {
-        const res = await fetch("{% url 'verify_school_nin_api' %}", {
-            method: "POST",
-            headers: {
-                "Content-Type": "application/json",
-                "X-CSRFToken": csrfEl ? csrfEl.value : "",
-            },
-            body: JSON.stringify({
-                contact_nid: nin,
-                contact_name: nameInput.value.trim(),
-            }),
-        });
-        const data = await res.json();
-        if (res.ok && data.ok) {
-            ninInput.value = data.nin || nin.toUpperCase();
-            statusEl.style.color = data.verified ? "#059669" : "#d97706";
-            statusEl.textContent = (data.verified ? "✓ " : "ℹ️ ") + data.message;
-            return true;
-        }
-        statusEl.style.color = "#dc2626";
-        statusEl.textContent = `✗ ${data.message || data.error || "Invalid Uganda NIN."}`;
-        return false;
-    } catch (_) {
-        statusEl.style.color = "#dc2626";
-        statusEl.textContent = "Network error while checking NIN.";
-        return false;
-    } finally {
         btn.disabled = false;
-    }
-}
-
-let otpCooldownTimer = null;
-async function sendRegistrationOtp() {
-    const phoneInput = document.getElementById("contact_phone");
-    const btn = document.getElementById("sendOtpBtn");
-    const statusEl = document.getElementById("otpStatus");
-    const csrfEl = document.querySelector("[name=csrfmiddlewaretoken]");
-    const phone = phoneInput.value.trim();
-
-    statusEl.style.display = "block";
-    if (!phone) {
-        statusEl.style.color = "#dc2626";
-        statusEl.textContent = "Enter your Uganda phone number first.";
-        phoneInput.focus();
+        if (!okNin) return;
+        goStep(3);
         return;
     }
-
-    btn.disabled = true;
-    btn.textContent = "Sending…";
-    try {
-        const res = await fetch("{% url 'send_school_registration_otp' %}", {
-            method: "POST",
-            headers: {
-                "Content-Type": "application/json",
-                "X-CSRFToken": csrfEl ? csrfEl.value : "",
-            },
-            body: JSON.stringify({ contact_phone: phone }),
-        });
-        const data = await res.json();
-        if (res.ok) {
-            statusEl.style.color = "#059669";
-            statusEl.textContent = `✓ ${data.message}`;
-            document.getElementById("otp_code").focus();
-            let left = 45;
-            if (otpCooldownTimer) clearInterval(otpCooldownTimer);
-            otpCooldownTimer = setInterval(() => {
-                left -= 1;
-                if (left <= 0) {
-                    clearInterval(otpCooldownTimer);
-                    btn.disabled = false;
-                    btn.textContent = "Resend Code";
-                } else {
-                    btn.textContent = `Wait ${left}s`;
-                }
-            }, 1000);
-        } else {
-            statusEl.style.color = "#dc2626";
-            statusEl.textContent = `✗ ${data.error || "Could not send SMS code."}`;
-            btn.disabled = false;
-            btn.textContent = "Send SMS Code";
+    if (stepNum === 3) {
+        const phone = document.getElementById("contact_phone").value.trim();
+        const consent = document.getElementById("consent_accepted").checked;
+        if (!phone) {
+            showClientError("Step 3: Enter your Uganda phone number.");
+            return;
         }
-    } catch (_) {
-        statusEl.style.color = "#dc2626";
-        statusEl.textContent = "Network error while sending SMS code.";
+        if (!consent) {
+            showClientError("Step 3: Please accept the PDPA Privacy & KYC Consent checkbox to continue.");
+            return;
+        }
+        const btn = document.getElementById("step3NextBtn");
+        btn.disabled = true;
+        btn.textContent = "Sending SMS Code…";
+        const sent = await sendRegistrationOtp(false);
         btn.disabled = false;
-        btn.textContent = "Send SMS Code";
+        btn.textContent = "Next: Verify Phone →";
+        if (sent) {
+            goStep(4);
+            document.getElementById("otp_code").focus();
+        } else {
+            const errTxt = document.getElementById("otpStatus").textContent;
+            showClientError(errTxt.replace(/^✗\s*/, ""));
+        }
+        return;
+    }
+    if (stepNum === 4) {
+        const otp = document.getElementById("otp_code").value.trim();
+        if (!/^\d{6}$/.test(otp)) {
+            showClientError("Step 4: Enter the 6-digit SMS verification code.");
+            return;
+        }
+        goStep(5);
     }
 }
 

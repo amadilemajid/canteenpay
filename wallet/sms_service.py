@@ -163,6 +163,13 @@ def send_low_balance_alert_sms(
     return _send_sms(parent_phone, message)
 
 
+def is_live_sms_configured() -> bool:
+    """True only when non-sandbox Africa's Talking credentials are configured."""
+    username = (getattr(settings, "AT_USERNAME", "") or "").strip().lower()
+    api_key = (getattr(settings, "AT_API_KEY", "") or "").strip()
+    return bool(api_key and username and username != "sandbox")
+
+
 def send_school_otp_sms(phone: str, otp_code: str):
     """Sends a 6-digit SMS verification OTP for school onboarding KYC."""
     if not is_valid_phone(phone):

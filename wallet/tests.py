@@ -1873,10 +1873,12 @@ class NextGenFintechEnhancementTests(TestCase):
         from wallet.admin import SchoolOnboardingRequestAdmin
         from wallet.models import AuditLog, School, SchoolOnboardingRequest
 
-        # 0. Wizard steps + NIN API (strict format check + pluggable NIRA live check)
+        # 0. 5-Step automated wizard + NIN API (no manual Verify NIN / Send SMS Code buttons)
         reg_get = self.client.get("/schools/register/").content.decode()
-        for snippet in ('id="step-1"', 'id="step-2"', 'id="step-3"', "verifyNinCheck"):
+        for snippet in ('id="step-1"', 'id="step-2"', 'id="step-3"', 'id="step-4"', 'id="step-5"', "verifyNinCheck"):
             self.assertIn(snippet, reg_get)
+        self.assertNotIn('id="verifyNinBtn"', reg_get)
+        self.assertNotIn('id="sendOtpBtn"', reg_get)
 
         bad_nin_api = self.client.post(
             "/api/schools/register/verify-nin/",
@@ -1963,7 +1965,26 @@ class NextGenFintechEnhancementTests(TestCase):
         )
         self.assertIn("pdpa privacy", no_consent.content.decode().lower())
 
-        # 2. Send OTP, enforce cooldown, enforce 3 wrong attempts lockout
+        # 2. Send OTP (Sandbox vs Live gating), enforce cooldown, enforce 3 wrong attempts lockout
+        with override_settings(AT_USERNAME="canteenpay_live", AT_API_KEY="live-at-key", LIVE_PAYMENTS_ENABLED=True):
+            with patch("wallet.views.send_school_otp_sms", return_value=None):
+                fail_gw = self.client.post(
+                    "/api/schools/register/send-otp/",
+                    data=json.dumps({"contact_phone": "0772333445"}),
+                    content_type="application/json",
+                )
+                self.assertEqual(fail_gw.status_code, 502)
+            with patch("wallet.views.send_school_otp_sms", return_value={"SMSMessageData": {}}) as mock_live:
+                ok_gw = self.client.post(
+                    "/api/schools/register/send-otp/",
+                    data=json.dumps({"contact_phone": "0772333445"}),
+                    content_type="application/json",
+                )
+                self.assertEqual(ok_gw.status_code, 200)
+                self.assertEqual(ok_gw.json()["mode"], "LIVE")
+                self.assertNotIn("sandbox_otp", ok_gw.json())
+                mock_live.assert_called_once()
+
         with patch("wallet.views.send_school_otp_sms") as mock_sms:
             res1 = self.client.post(
                 "/api/schools/register/send-otp/",
@@ -1971,6 +1992,7 @@ class NextGenFintechEnhancementTests(TestCase):
                 content_type="application/json",
             )
             self.assertEqual(res1.status_code, 200)
+            self.assertEqual(res1.json()["mode"], "SANDBOX")
             res_cd = self.client.post(
                 "/api/schools/register/send-otp/",
                 data=json.dumps({"contact_phone": "0772333444"}),
@@ -1978,6 +2000,7 @@ class NextGenFintechEnhancementTests(TestCase):
             )
             self.assertEqual(res_cd.status_code, 429)
             real_otp = mock_sms.call_args.args[1]
+            self.assertEqual(res1.json()["sandbox_otp"], real_otp)
 
         wrong_otp = "000000" if real_otp != "000000" else "999999"
         for expected_msg in ("2 attempt", "1 attempt", "too many incorrect otp"):
@@ -2016,7 +2039,7 @@ class NextGenFintechEnhancementTests(TestCase):
                 "otp_code": real_otp,
             },
         )
-        self.assertIn("send sms code", stale_res.content.decode().lower())
+        self.assertIn("request a 6-digit sms", stale_res.content.decode().lower())
         self.assertEqual(SchoolOnboardingRequest.objects.count(), 0)
 
         # 4. Admin approval action creates School record, records reviewer, and logs AuditLog

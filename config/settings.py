@@ -130,6 +130,11 @@ STATIC_ROOT = os.environ.get(
     "STATIC_ROOT",
     str(BASE_DIR / "staticfiles") if os.name == "nt" else "/home/amadilemajid10/canteenpay/static",
 )
+MEDIA_URL = "media/"
+MEDIA_ROOT = os.environ.get(
+    "MEDIA_ROOT",
+    str(BASE_DIR / "media") if os.name == "nt" else "/home/amadilemajid10/canteenpay/media",
+)
 
 LOGIN_URL = "/staff/login/"
 LOGIN_REDIRECT_URL = "/pos/"

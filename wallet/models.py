@@ -414,6 +414,18 @@ class SchoolOnboardingRequest(models.Model):
     )
     reviewed_at = models.DateTimeField(null=True, blank=True)
     review_notes = models.TextField(blank=True, default="")
+    bank_name = models.CharField(max_length=100, blank=True, default="")
+    bank_account_name = models.CharField(max_length=150, blank=True, default="")
+    bank_account_number = models.CharField(max_length=60, blank=True, default="")
+    bank_branch = models.CharField(max_length=100, blank=True, default="")
+    momo_merchant_code = models.CharField(max_length=50, blank=True, default="")
+    licence_doc = models.FileField(
+        upload_to="kyc_docs/licences/", blank=True, null=True
+    )
+    bank_proof_doc = models.FileField(
+        upload_to="kyc_docs/bank_proofs/", blank=True, null=True
+    )
+    stage2_completed_at = models.DateTimeField(null=True, blank=True)
     created_at = models.DateTimeField(auto_now_add=True)
 
     def __str__(self):

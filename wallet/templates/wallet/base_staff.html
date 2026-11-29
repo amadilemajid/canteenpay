@@ -359,6 +359,14 @@
             <span class="icon">📋</span> Noticeboard
         </a>
 
+        {% if request.user.staff_profile.role == 'HEADTEACHER' or request.user.is_superuser %}
+        <a href="{% url 'school_settings_page' %}"
+           class="sidebar-link {% block nav_settings %}{% endblock %}"
+           title="School Settings & Staff">
+            <span class="icon">⚙️</span> School Settings
+        </a>
+        {% endif %}
+
         <hr class="sidebar-divider">
         <span class="sidebar-section-title">Account</span>
 

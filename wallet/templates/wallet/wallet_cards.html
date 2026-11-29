@@ -1,12 +1,56 @@
 {% extends "wallet/base_staff.html" %}
-{% block title %}CanteenPay | Wallet Cards{% endblock %}
+{% block title %}CanteenPay | Manage Students &amp; Wallet Cards{% endblock %}
 {% block nav_cards %}active{% endblock %}
 {% block extra_style %}
     <style>
         @page { size: A4 portrait; margin: 8mm; }
-        .cards-page { padding: 12px 16px; }
+        .cards-page { padding: 14px 16px; max-width: 1100px; margin: 0 auto; }
+        .manage-panel {
+            background: var(--card); border-radius: 12px; padding: 16px 18px;
+            box-shadow: var(--card-shadow); margin-bottom: 16px;
+        }
+        .manage-panel h2 { margin: 0 0 8px; font-size: 1.08rem; color: var(--text); }
+        .alert { padding: 10px 14px; border-radius: 8px; margin-bottom: 14px; font-size: 0.9rem; font-weight: 600; }
+        .alert-ok { background: var(--alert-ok-bg); color: var(--alert-ok-txt); }
+        .alert-err { background: var(--alert-err-bg); color: var(--alert-err-txt); }
+        .filter-row {
+            display: flex; gap: 10px; align-items: center; flex-wrap: wrap;
+        }
+        .filter-row input, .filter-row select {
+            width: auto; min-width: 160px; flex: 1; padding: 9px 11px; font-size: 0.92rem;
+        }
+        .btn-action {
+            padding: 9px 14px; font-weight: 700; cursor: pointer; border: none;
+            border-radius: 7px; background: var(--accent); color: #fff; font-size: 0.9rem;
+            text-decoration: none; display: inline-block;
+        }
+        .btn-sec {
+            padding: 8px 12px; font-weight: 700; cursor: pointer; border: 1px solid var(--btn-sec-brd);
+            border-radius: 7px; background: var(--btn-sec-bg); color: var(--btn-sec-txt);
+            font-size: 0.85rem; text-decoration: none; display: inline-block;
+        }
+        .create-grid {
+            display: grid; grid-template-columns: repeat(auto-fit, minmax(170px, 1fr));
+            gap: 10px; margin-top: 10px;
+        }
+        .create-grid label { margin: 4px 0 3px; font-size: 0.82rem; }
+        .create-grid input, .create-grid select { padding: 9px 10px; font-size: 0.9rem; }
+        table.dir-table { width: 100%; border-collapse: collapse; margin-top: 8px; }
+        .dir-table th, .dir-table td {
+            padding: 9px 8px; border-bottom: 1px solid var(--sidebar-brd); text-align: left; font-size: 0.86rem;
+        }
+        .dir-table th { color: var(--muted); font-size: 0.75rem; text-transform: uppercase; letter-spacing: 0.04em; }
+        .badge {
+            display: inline-block; padding: 2px 8px; border-radius: 999px; font-size: 0.72rem; font-weight: 700;
+        }
+        .badge-ok { background: #065f46; color: #a7f3d0; }
+        .badge-warn { background: #78350f; color: #fde68a; }
+        .badge-off { background: #7f1d1d; color: #fecaca; }
         .toolbar { padding: 8px 0 12px; display: flex; gap: 10px; align-items: center; flex-wrap: wrap; }
         .toolbar button { padding: 10px 16px; font-weight: 700; cursor: pointer; border: none; border-radius: 6px; background: #065f46; color: #fff; font-size: 0.92rem; }
+        details.edit-box summary { cursor: pointer; color: var(--accent); font-weight: 700; font-size: 0.82rem; }
+        .edit-form { margin-top: 8px; display: grid; gap: 6px; min-width: 220px; }
+        .edit-form input { padding: 6px 8px; font-size: 0.84rem; }
         .page {
             width: 194mm;
             height: 281mm;
@@ -41,16 +85,163 @@
         .code { font-size: 16pt; font-weight: 800; font-family: Consolas, "Courier New", monospace; margin-top: 2mm; letter-spacing: 0.04em; }
         .card img { width: 28mm; height: 28mm; flex: 0 0 auto; }
         @media print {
-            .cards-page { padding: 0 !important; }
-            .toolbar { display: none !important; }
+            .cards-page { padding: 0 !important; max-width: none !important; }
+            .toolbar, .manage-panel, .alert { display: none !important; }
             .page { margin: 0; box-shadow: none; }
         }
     </style>
 {% endblock %}
 {% block content %}
 <div class="cards-page">
+    {% if messages %}
+        {% for message in messages %}
+            <div class="alert {% if 'error' in message.tags %}alert-err{% else %}alert-ok{% endif %}">{{ message }}</div>
+        {% endfor %}
+    {% endif %}
+
+    <section class="manage-panel">
+        <h2>🪪 Student Directory &amp; Search</h2>
+        <form method="get" class="filter-row">
+            <input name="q" value="{{ query }}" placeholder="Search name, CanteenPay code, class, or parent phone...">
+            <select name="stream">
+                <option value="">All Classes / Streams</option>
+                {% for st in streams %}
+                    <option value="{{ st }}" {% if st == stream_filter %}selected{% endif %}>{{ st }}</option>
+                {% endfor %}
+            </select>
+            <select name="status">
+                <option value="active" {% if status_filter == 'active' %}selected{% endif %}>Active Students</option>
+                <option value="frozen" {% if status_filter == 'frozen' %}selected{% endif %}>Parent-Frozen Cards</option>
+                <option value="inactive" {% if status_filter == 'inactive' %}selected{% endif %}>Inactive / Archived</option>
+                <option value="all" {% if status_filter == 'all' %}selected{% endif %}>All Statuses</option>
+            </select>
+            <button type="submit" class="btn-action">Filter</button>
+            {% if query or stream_filter or single_student_pk or status_filter != 'active' %}
+                <a href="{% url 'wallet_cards_page' %}" class="btn-sec">Clear</a>
+            {% endif %}
+        </form>
+    </section>
+
+    {% if can_manage %}
+    <section class="manage-panel">
+        <details {% if not directory_students %}open{% endif %}>
+            <summary style="cursor:pointer; font-weight:800; font-size:1rem; color:var(--accent);">➕ Register Single Student (Auto-generates Code &amp; 4-digit PIN Slip)</summary>
+            <form method="post">
+                {% csrf_token %}
+                <input type="hidden" name="action" value="create_student">
+                <div class="create-grid">
+                    {% if not scoped_school %}
+                    <div>
+                        <label for="target_school">School *</label>
+                        <select id="target_school" name="target_school" required>
+                            {% for sc in schools %}
+                                <option value="{{ sc.pk }}">{{ sc.name }} ({{ sc.code_prefix }})</option>
+                            {% endfor %}
+                        </select>
+                    </div>
+                    {% endif %}
+                    <div>
+                        <label for="new_full_name">Student Full Name *</label>
+                        <input id="new_full_name" name="full_name" required placeholder="e.g. Namono Sarah">
+                    </div>
+                    <div>
+                        <label for="new_class_stream">Class / Stream *</label>
+                        <input id="new_class_stream" name="class_stream" required placeholder="e.g. P.5 North">
+                    </div>
+                    <div>
+                        <label for="new_parent_phone">Parent Phone (optional SMS)</label>
+                        <input id="new_parent_phone" name="parent_phone" placeholder="0772123456">
+                    </div>
+                    <div>
+                        <label for="new_pin">Custom 4-digit PIN (blank = auto)</label>
+                        <input id="new_pin" name="pin" maxlength="4" inputmode="numeric" placeholder="Auto-generate">
+                    </div>
+                    <div>
+                        <label for="new_daily_limit">Daily Spend Cap UGX (optional)</label>
+                        <input id="new_daily_limit" name="daily_spend_limit" type="number" min="500" step="100" placeholder="School default">
+                    </div>
+                </div>
+                <button type="submit" class="btn-action" style="margin-top:12px;">Create Student &amp; Print PIN Slip</button>
+            </form>
+        </details>
+    </section>
+    {% endif %}
+
+    {% if directory_students %}
+    <section class="manage-panel" style="overflow-x:auto;">
+        <h2>Students ({{ directory_students|length }}{% if directory_students|length == 150 %}+{% endif %})</h2>
+        <table class="dir-table">
+            <thead>
+                <tr>
+                    <th>Code</th>
+                    <th>Student</th>
+                    <th>Class</th>
+                    <th>Parent Phone</th>
+                    <th>Balance</th>
+                    <th>Status</th>
+                    <th>Actions</th>
+                </tr>
+            </thead>
+            <tbody>
+            {% for stu in directory_students %}
+                <tr>
+                    <td><code>{{ stu.student_reg_no }}</code></td>
+                    <td><strong>{{ stu.full_name }}</strong></td>
+                    <td>{{ stu.class_stream|default:"—" }}</td>
+                    <td>{{ stu.parent_phone|default:"—" }}</td>
+                    <td>UGX {{ stu.wallet_balance|floatformat:0 }}</td>
+                    <td>
+                        {% if not stu.is_active %}
+                            <span class="badge badge-off">Inactive</span>
+                        {% elif stu.parent_frozen %}
+                            <span class="badge badge-warn">Frozen</span>
+                        {% elif stu.is_pin_locked %}
+                            <span class="badge badge-warn">PIN Locked</span>
+                        {% else %}
+                            <span class="badge badge-ok">Active</span>
+                        {% endif %}
+                    </td>
+                    <td>
+                        <div style="display:flex; gap:6px; flex-wrap:wrap; align-items:center;">
+                            <a href="?student={{ stu.pk }}" class="btn-sec">🪪 Card</a>
+                            {% if can_manage %}
+                            <form method="post" style="margin:0;">
+                                {% csrf_token %}
+                                <input type="hidden" name="action" value="reset_pin">
+                                <input type="hidden" name="student_pk" value="{{ stu.pk }}">
+                                <button type="submit" class="btn-sec">🔑 Reset PIN</button>
+                            </form>
+                            <details class="edit-box">
+                                <summary>Edit</summary>
+                                <form method="post" class="edit-form">
+                                    {% csrf_token %}
+                                    <input type="hidden" name="action" value="update_student">
+                                    <input type="hidden" name="student_pk" value="{{ stu.pk }}">
+                                    <input name="full_name" value="{{ stu.full_name }}" required placeholder="Full name">
+                                    <input name="class_stream" value="{{ stu.class_stream }}" required placeholder="Class">
+                                    <input name="parent_phone" value="{{ stu.parent_phone }}" placeholder="Parent phone">
+                                    <input name="daily_spend_limit" type="number" min="0" step="100" value="{% if stu.daily_spend_limit %}{{ stu.daily_spend_limit|floatformat:0 }}{% endif %}" placeholder="Daily cap (blank=default)">
+                                    <label style="margin:2px 0; font-size:0.8rem;"><input type="checkbox" name="is_active" {% if stu.is_active %}checked{% endif %} style="width:auto;"> Active</label>
+                                    <label style="margin:2px 0; font-size:0.8rem;"><input type="checkbox" name="parent_frozen" {% if stu.parent_frozen %}checked{% endif %} style="width:auto;"> Card Frozen</label>
+                                    <label style="margin:2px 0; font-size:0.8rem;"><input type="checkbox" name="unlock_pin" style="width:auto;"> Clear PIN Lockout</label>
+                                    <button type="submit" class="btn-action" style="padding:6px 10px; font-size:0.8rem;">Save</button>
+                                </form>
+                            </details>
+                            {% endif %}
+                        </div>
+                    </td>
+                </tr>
+            {% endfor %}
+            </tbody>
+        </table>
+    </section>
+    {% endif %}
+
     <div class="toolbar">
         <button type="button" onclick="window.print()">Print wallet cards (8 per A4)</button>
+        {% if single_student_pk %}
+            <a href="{% url 'wallet_cards_page' %}" class="btn-sec">Show all active cards</a>
+        {% endif %}
     </div>
     {% for page in pages %}
     <section class="page">

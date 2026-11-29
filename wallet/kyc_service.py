@@ -2,11 +2,27 @@ import logging
 import re
 import requests
 from django.conf import settings
+from django.core.signing import BadSignature, SignatureExpired, TimestampSigner
 
 logger = logging.getLogger(__name__)
 
 # Official Uganda NIN: 14 alphanumeric chars, e.g. CM90012104ABCD or CF85021901XYZW
 _UG_STRICT_NIN_RE = re.compile(r"^[CP][MF]\d{2}[0-9A-Z]{10}$")
+_STAGE2_SIGNER = TimestampSigner(salt="canteenpay-kyc-stage2")
+STAGE2_TOKEN_MAX_AGE_SECONDS = 14 * 24 * 60 * 60
+
+
+def make_stage2_token(onboarding_id) -> str:
+    """Signs a time-limited token for post-approval Stage 2 KYC submission."""
+    return _STAGE2_SIGNER.sign(str(onboarding_id))
+
+
+def read_stage2_token(token: str, max_age: int = STAGE2_TOKEN_MAX_AGE_SECONDS):
+    """Verifies a Stage 2 KYC token and returns the onboarding UUID string, or None."""
+    try:
+        return _STAGE2_SIGNER.unsign(token, max_age=max_age)
+    except (BadSignature, SignatureExpired, TypeError):
+        return None
 
 
 def normalize_nin(raw_nin: str) -> str:

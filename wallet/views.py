@@ -4,6 +4,7 @@ import hmac
 import io
 import json
 import logging
+import os
 import re
 import secrets
 import uuid
@@ -14,6 +15,7 @@ import qrcode
 from django.conf import settings
 from django.contrib import messages
 from django.contrib.admin.views.decorators import staff_member_required
+from django.contrib.auth import get_user_model
 from django.contrib.auth.decorators import login_required
 from django.contrib.auth.hashers import check_password, make_password
 from django.core.cache import cache
@@ -34,8 +36,8 @@ from .aggregator_service import (
     reconcile_pending_topups,
     verify_and_credit_flw_topup,
 )
-from .import_service import import_students_csv
-from .kyc_service import normalize_nin, verify_uganda_nin
+from .import_service import build_pin_slip, format_4digit_pin, import_students_csv, mint_pin
+from .kyc_service import normalize_nin, read_stage2_token, verify_uganda_nin
 from .models import (
     AuditLog,
     BursarCashTopUp,
@@ -48,6 +50,7 @@ from .models import (
     WalletTopUp,
 )
 from .sms_service import (
+    is_valid_phone,
     send_canteen_purchase_sms,
     send_low_balance_alert_sms,
     send_pin_lockout_alert_sms,
@@ -100,6 +103,46 @@ def _user_scoped_school(user):
     except (StaffProfile.DoesNotExist, AttributeError):
         return None
     return profile.school if profile.school_id else None
+
+
+def _staff_role(user) -> str:
+    """Returns 'SUPERUSER', the StaffProfile role, or '' if unscoped."""
+    if not user or not getattr(user, "is_authenticated", False):
+        return ""
+    if getattr(user, "is_superuser", False):
+        return "SUPERUSER"
+    try:
+        return user.staff_profile.role
+    except (StaffProfile.DoesNotExist, AttributeError):
+        return ""
+
+
+def _can_manage_school_students(user) -> bool:
+    """Allows superusers, bursars, headteachers, or legacy unscoped staff."""
+    return _staff_role(user) in {"SUPERUSER", "BURSAR", "HEADTEACHER", ""}
+
+
+def _can_manage_school_settings(user) -> bool:
+    """Allows superusers, headteachers, or legacy unscoped staff."""
+    return _staff_role(user) in {"SUPERUSER", "HEADTEACHER", ""}
+
+
+def _parse_optional_ugx(raw_value: str, *, allow_zero: bool = False):
+    """Parses a whole-UGX string or returns (None, None) when blank."""
+    cleaned = (raw_value or "").replace(",", "").strip()
+    if not cleaned:
+        return None, None
+    try:
+        dec = Decimal(cleaned)
+    except (InvalidOperation, ValueError):
+        return None, "Enter a valid whole UGX amount."
+    if dec != dec.to_integral_value() or (dec < 0 if allow_zero else dec <= 0):
+        return None, (
+            "Amount must be 0 or higher in whole UGX."
+            if allow_zero
+            else "Amount must be greater than 0 in whole UGX."
+        )
+    return dec, None
 
 
 def normalize_ug_phone(phone: str) -> str:
@@ -917,24 +960,236 @@ def wallet_card_pages(students, page_size=8):
     return [cards[index : index + page_size] for index in range(0, len(cards), page_size)]
 
 
+def _handle_manage_students_post(request, scoped_school):
+    """Handles create_student, reset_pin, and update_student from /report/cards/."""
+    action = (request.POST.get("action") or "").strip()
+
+    if action == "create_student":
+        target_school = scoped_school or School.objects.filter(
+            pk=(request.POST.get("target_school") or "").strip()
+        ).first()
+        full_name = (request.POST.get("full_name") or "").strip()[:120]
+        class_stream = (request.POST.get("class_stream") or "").strip()[:40]
+        raw_phone = (request.POST.get("parent_phone") or "").strip()
+        raw_pin = (request.POST.get("pin") or "").strip()
+        limit_val, limit_err = _parse_optional_ugx(request.POST.get("daily_spend_limit") or "")
+
+        if target_school is None:
+            messages.error(request, "Please select a valid school.")
+            return redirect("/report/cards/")
+        if not full_name or not class_stream:
+            messages.error(request, "Student full name and class/stream are required.")
+            return redirect("/report/cards/")
+
+        normalized_phone = ""
+        if raw_phone:
+            normalized_phone, phone_err = _validate_ug_phone(raw_phone)
+            if phone_err:
+                messages.error(request, phone_err)
+                return redirect("/report/cards/")
+
+        if raw_pin:
+            pin = format_4digit_pin(raw_pin)
+            if not (pin.isdigit() and len(pin) == 4):
+                messages.error(request, "PIN must be exactly 4 digits (or leave blank to auto-generate).")
+                return redirect("/report/cards/")
+        else:
+            pin = mint_pin()
+
+        if limit_err:
+            messages.error(request, f"Daily spend limit: {limit_err}")
+            return redirect("/report/cards/")
+
+        student = Student(
+            school=target_school,
+            full_name=full_name,
+            class_stream=class_stream,
+            parent_phone=normalized_phone,
+            daily_spend_limit=limit_val,
+        )
+        student.set_pin(pin)
+        student.save()
+        if is_valid_phone(normalized_phone):
+            send_welcome_pin_sms(normalized_phone, student.full_name, student.student_reg_no, pin)
+        _log_audit(
+            request,
+            "STUDENT_CREATED",
+            school=target_school,
+            target_ref=student.student_reg_no,
+            details=f"Created student {student.full_name} ({student.class_stream}).",
+        )
+        return render(
+            request,
+            "wallet/pin_slip.html",
+            {
+                "title": "Student Wallet & PIN Slip",
+                "slips": [build_pin_slip(student, pin)],
+                "errors": [],
+                "created_count": 1,
+                "updated_count": 0,
+                "single": True,
+                "back_url": "/report/cards/",
+                "back_label": "Back to Manage Students",
+            },
+        )
+
+    student_pk = (request.POST.get("student_pk") or "").strip()
+    student = Student.objects.select_related("school").filter(pk=student_pk).first()
+    if student is None:
+        messages.error(request, "Student record was not found.")
+        return redirect("/report/cards/")
+    if scoped_school is not None and student.school_id != scoped_school.id:
+        messages.error(request, "You cannot modify students from another school.")
+        return redirect("/report/cards/")
+
+    if action == "reset_pin":
+        new_pin = mint_pin()
+        student.set_pin(new_pin)
+        student.failed_pin_attempts = 0
+        student.pin_locked_until = None
+        student.save(update_fields=["pin_hash", "failed_pin_attempts", "pin_locked_until"])
+        if is_valid_phone(student.parent_phone):
+            send_welcome_pin_sms(student.parent_phone, student.full_name, student.student_reg_no, new_pin)
+        _log_audit(
+            request,
+            "STUDENT_PIN_RESET",
+            school=student.school,
+            target_ref=student.student_reg_no,
+            details=f"Reset PIN for {student.full_name}.",
+        )
+        return render(
+            request,
+            "wallet/pin_slip.html",
+            {
+                "title": "Reset Student PIN Slip",
+                "slips": [build_pin_slip(student, new_pin)],
+                "errors": [],
+                "created_count": 0,
+                "updated_count": 1,
+                "single": True,
+                "back_url": "/report/cards/",
+                "back_label": "Back to Manage Students",
+            },
+        )
+
+    if action == "update_student":
+        full_name = (request.POST.get("full_name") or "").strip()[:120]
+        class_stream = (request.POST.get("class_stream") or "").strip()[:40]
+        raw_phone = (request.POST.get("parent_phone") or "").strip()
+        limit_val, limit_err = _parse_optional_ugx(request.POST.get("daily_spend_limit") or "")
+        if not full_name or not class_stream:
+            messages.error(request, "Student name and class/stream cannot be empty.")
+            return redirect("/report/cards/")
+        normalized_phone = ""
+        if raw_phone:
+            normalized_phone, phone_err = _validate_ug_phone(raw_phone)
+            if phone_err:
+                messages.error(request, phone_err)
+                return redirect("/report/cards/")
+        if limit_err:
+            messages.error(request, f"Daily spend limit: {limit_err}")
+            return redirect("/report/cards/")
+
+        student.full_name = full_name
+        student.class_stream = class_stream
+        student.parent_phone = normalized_phone
+        student.daily_spend_limit = limit_val
+        student.is_active = (request.POST.get("is_active") or "").strip().lower() in {"on", "true", "1"}
+        student.parent_frozen = (request.POST.get("parent_frozen") or "").strip().lower() in {"on", "true", "1"}
+        if (request.POST.get("unlock_pin") or "").strip().lower() in {"on", "true", "1"}:
+            student.failed_pin_attempts = 0
+            student.pin_locked_until = None
+        student.save()
+        _log_audit(
+            request,
+            "STUDENT_UPDATED",
+            school=student.school,
+            target_ref=student.student_reg_no,
+            details=f"Updated {student.full_name} ({student.class_stream}), active={student.is_active}.",
+        )
+        messages.success(request, f"Updated student {student.full_name} ({student.student_reg_no}).")
+        return redirect("/report/cards/")
+
+    messages.error(request, "Unknown student management action.")
+    return redirect("/report/cards/")
+
+
 @staff_member_required(login_url="/staff/login/")
 def wallet_cards_page(request):
-    students = (
-        Student.objects.filter(is_active=True)
-        .select_related("school")
-        .order_by("school__name", "class_stream", "full_name")
-    )
     scoped_school = _user_scoped_school(request.user)
+    if request.method == "POST":
+        if not _can_manage_school_students(request.user):
+            return HttpResponse("Forbidden: bursar or headteacher role required.", status=403)
+        return _handle_manage_students_post(request, scoped_school)
+
+    base_qs = Student.objects.select_related("school").order_by(
+        "school__name", "class_stream", "full_name"
+    )
     if scoped_school is not None:
-        students = students.filter(school=scoped_school)
+        base_qs = base_qs.filter(school=scoped_school)
     else:
-        school_id = (request.GET.get("school") or "").strip()
-        if school_id:
-            students = students.filter(school_id=school_id)
+        school_filter = (request.GET.get("school") or "").strip()
+        if school_filter:
+            base_qs = base_qs.filter(school_id=school_filter)
+
+    query = (request.GET.get("q") or "").strip()
+    stream_filter = (request.GET.get("stream") or "").strip()
+    status_filter = (request.GET.get("status") or "active").strip().lower()
+    single_student_pk = (request.GET.get("student") or "").strip()
+
+    directory_qs = base_qs
+    if status_filter == "active":
+        directory_qs = directory_qs.filter(is_active=True)
+    elif status_filter == "inactive":
+        directory_qs = directory_qs.filter(is_active=False)
+    elif status_filter == "frozen":
+        directory_qs = directory_qs.filter(parent_frozen=True)
+
+    if stream_filter:
+        directory_qs = directory_qs.filter(class_stream__iexact=stream_filter)
+    if query:
+        directory_qs = directory_qs.filter(
+            Q(full_name__icontains=query)
+            | Q(student_reg_no__icontains=query)
+            | Q(class_stream__icontains=query)
+            | Q(parent_phone__icontains=query)
+        )
+
+    printable_qs = directory_qs.filter(is_active=True)
+    if single_student_pk:
+        printable_qs = base_qs.filter(pk=single_student_pk, is_active=True)
+
+    streams = (
+        base_qs.exclude(class_stream="")
+        .values_list("class_stream", flat=True)
+        .distinct()
+        .order_by("class_stream")
+    )
+    schools = (
+        School.objects.filter(pk=scoped_school.pk)
+        if scoped_school is not None
+        else School.objects.order_by("name")
+    )
+    directory_students = list(directory_qs[:150])
+    now = timezone.now()
+    for stu in directory_students:
+        stu.is_pin_locked = bool(stu.pin_locked_until and stu.pin_locked_until > now)
+
     return render(
         request,
         "wallet/wallet_cards.html",
-        {"pages": wallet_card_pages(students), "scoped_school": scoped_school},
+        {
+            "pages": wallet_card_pages(printable_qs),
+            "scoped_school": scoped_school,
+            "schools": schools,
+            "directory_students": directory_students,
+            "streams": streams,
+            "query": query,
+            "stream_filter": stream_filter,
+            "status_filter": status_filter,
+            "single_student_pk": single_student_pk,
+            "can_manage": _can_manage_school_students(request.user),
+        },
     )
 
 
@@ -1956,3 +2211,273 @@ def aggregator_callback_webhook(request):
             return JsonResponse({"error": "TopUp reference not found"}, status=404)
 
     return JsonResponse({"status": "ok"}, status=200)
+
+
+_ALLOWED_KYC_EXTS = {".pdf", ".jpg", ".jpeg", ".png"}
+_MAX_KYC_FILE_BYTES = 5 * 1024 * 1024
+
+
+def _validate_kyc_upload(uploaded_file, label: str):
+    """Validates KYC document extension and file size (<= 5 MB)."""
+    if uploaded_file is None:
+        return None
+    ext = os.path.splitext(uploaded_file.name or "")[1].lower()
+    if ext not in _ALLOWED_KYC_EXTS:
+        return f"{label}: Upload a PDF, JPG, or PNG file."
+    if uploaded_file.size > _MAX_KYC_FILE_BYTES:
+        return f"{label}: File size must be 5 MB or less."
+    return None
+
+
+@never_cache
+def school_stage2_page(request, token: str):
+    """Secure, time-limited post-approval link for school settlement bank details & KYC documents."""
+    onboarding_id = read_stage2_token(token)
+    req_obj = (
+        SchoolOnboardingRequest.objects.filter(pk=onboarding_id, status="APPROVED").first()
+        if onboarding_id
+        else None
+    )
+    if req_obj is None:
+        return render(
+            request,
+            "wallet/school_stage2.html",
+            {"invalid_token": True},
+            status=400,
+        )
+
+    form_error = None
+    completed = bool(req_obj.stage2_completed_at)
+    if request.method == "POST" and not completed:
+        bank_name = (request.POST.get("bank_name") or "").strip()[:100]
+        bank_account_name = (request.POST.get("bank_account_name") or "").strip()[:150]
+        bank_account_number = (request.POST.get("bank_account_number") or "").strip()[:60]
+        bank_branch = (request.POST.get("bank_branch") or "").strip()[:100]
+        momo_merchant_code = (request.POST.get("momo_merchant_code") or "").strip()[:50]
+        licence_doc = request.FILES.get("licence_doc")
+        bank_proof_doc = request.FILES.get("bank_proof_doc")
+
+        file_err = _validate_kyc_upload(licence_doc, "School Licence") or _validate_kyc_upload(
+            bank_proof_doc, "Bank Proof"
+        )
+        if not bank_name or not bank_account_name or not bank_account_number:
+            form_error = "Please enter the school Bank Name, Account Name, and Account Number."
+        elif file_err:
+            form_error = file_err
+        else:
+            req_obj.bank_name = bank_name
+            req_obj.bank_account_name = bank_account_name
+            req_obj.bank_account_number = bank_account_number
+            req_obj.bank_branch = bank_branch
+            req_obj.momo_merchant_code = momo_merchant_code
+            if licence_doc is not None:
+                req_obj.licence_doc = licence_doc
+            if bank_proof_doc is not None:
+                req_obj.bank_proof_doc = bank_proof_doc
+            req_obj.stage2_completed_at = timezone.now()
+            req_obj.save()
+
+            school = School.objects.filter(name__iexact=req_obj.school_name).first()
+            if school is not None:
+                branch_part = f" ({bank_branch})" if bank_branch else ""
+                school.settlement_account_details = (
+                    f"{bank_name}{branch_part} - {bank_account_number} ({bank_account_name})"
+                )[:200]
+                if momo_merchant_code:
+                    school.momo_merchant_code = momo_merchant_code
+                school.save(update_fields=["settlement_account_details", "momo_merchant_code"])
+
+            _log_audit(
+                request,
+                "KYC_STAGE2_SUBMITTED",
+                school=school,
+                target_ref=str(req_obj.id)[:8].upper(),
+                details=f"Submitted Stage 2 settlement bank details ({bank_name}) for {req_obj.school_name}.",
+            )
+            completed = True
+
+    return render(
+        request,
+        "wallet/school_stage2.html",
+        {
+            "invalid_token": False,
+            "req_obj": req_obj,
+            "completed": completed,
+            "form_error": form_error,
+        },
+    )
+
+
+@staff_member_required(login_url="/staff/login/")
+def school_settings_page(request):
+    """In-app Headteacher/Admin portal for school limits & school-scoped staff accounts."""
+    if not _can_manage_school_settings(request.user):
+        return HttpResponse("Forbidden: headteacher or platform admin role required.", status=403)
+
+    scoped_school = _user_scoped_school(request.user)
+    schools = (
+        School.objects.filter(pk=scoped_school.pk)
+        if scoped_school is not None
+        else School.objects.order_by("name")
+    )
+    selected_school_id = (
+        request.POST.get("school_id") or request.GET.get("school") or ""
+    ).strip()
+    target_school = scoped_school or (
+        School.objects.filter(pk=selected_school_id).first()
+        if selected_school_id
+        else schools.first()
+    )
+
+    if request.method == "POST":
+        if target_school is None:
+            messages.error(request, "No school selected.")
+            return redirect("/school/settings/")
+
+        action = (request.POST.get("action") or "").strip()
+        redirect_url = f"/school/settings/?school={target_school.pk}" if scoped_school is None else "/school/settings/"
+
+        if action == "update_school":
+            daily_val, daily_err = _parse_optional_ugx(
+                request.POST.get("daily_spend_limit") or "", allow_zero=False
+            )
+            low_val, low_err = _parse_optional_ugx(
+                request.POST.get("low_balance_threshold") or "", allow_zero=True
+            )
+            settlement = (request.POST.get("settlement_account_details") or "").strip()[:200]
+            momo_code = (request.POST.get("momo_merchant_code") or "").strip()[:50]
+
+            if daily_val is None or daily_err:
+                messages.error(request, daily_err or "Enter a valid school daily spend limit.")
+            elif low_val is None or low_err:
+                messages.error(request, low_err or "Enter a valid low-balance threshold (0 disables).")
+            else:
+                target_school.daily_spend_limit = daily_val
+                target_school.low_balance_threshold = low_val
+                target_school.settlement_account_details = settlement
+                target_school.momo_merchant_code = momo_code
+                target_school.save(
+                    update_fields=[
+                        "daily_spend_limit",
+                        "low_balance_threshold",
+                        "settlement_account_details",
+                        "momo_merchant_code",
+                    ]
+                )
+                _log_audit(
+                    request,
+                    "SCHOOL_SETTINGS_UPDATED",
+                    school=target_school,
+                    target_ref=target_school.code_prefix,
+                    details=(
+                        f"Daily limit UGX {int(daily_val)}, low-bal UGX {int(low_val)}."
+                    ),
+                )
+                messages.success(request, f"Saved settings for {target_school.name}.")
+            return redirect(redirect_url)
+
+        if action == "create_staff":
+            UserModel = get_user_model()
+            username = (request.POST.get("username") or "").strip()
+            first_name = (request.POST.get("first_name") or "").strip()[:80]
+            last_name = (request.POST.get("last_name") or "").strip()[:80]
+            email = (request.POST.get("email") or "").strip()
+            role = (request.POST.get("role") or "CANTEEN").strip().upper()
+            password = request.POST.get("password") or ""
+            valid_roles = {choice[0] for choice in StaffProfile.ROLE_CHOICES}
+
+            if not username or len(username) < 3:
+                messages.error(request, "Username must be at least 3 characters.")
+            elif role not in valid_roles:
+                messages.error(request, "Select a valid staff role.")
+            elif len(password) < 8:
+                messages.error(request, "Temporary password must be at least 8 characters.")
+            elif UserModel.objects.filter(username__iexact=username).exists():
+                messages.error(request, f"Username '{username}' is already taken.")
+            else:
+                with transaction.atomic():
+                    staff_user = UserModel.objects.create_user(
+                        username=username,
+                        email=email,
+                        password=password,
+                        first_name=first_name,
+                        last_name=last_name,
+                        is_staff=True,
+                    )
+                    StaffProfile.objects.create(
+                        user=staff_user,
+                        school=target_school,
+                        role=role,
+                    )
+                _log_audit(
+                    request,
+                    "STAFF_CREATED",
+                    school=target_school,
+                    target_ref=username,
+                    details=f"Created {role} account '{username}' for {target_school.name}.",
+                )
+                messages.success(
+                    request,
+                    f"Created staff account '{username}' ({dict(StaffProfile.ROLE_CHOICES)[role]}).",
+                )
+            return redirect(redirect_url)
+
+        if action == "toggle_staff":
+            profile_id = (request.POST.get("profile_id") or "").strip()
+            profile = (
+                StaffProfile.objects.select_related("user", "school")
+                .filter(pk=profile_id, school=target_school)
+                .first()
+            )
+            new_role = (request.POST.get("role") or "").strip().upper()
+            valid_roles = {choice[0] for choice in StaffProfile.ROLE_CHOICES}
+            if profile is None:
+                messages.error(request, "Staff member not found for this school.")
+            elif profile.user.is_superuser:
+                messages.error(request, "Platform superuser accounts cannot be modified here.")
+            else:
+                desired_active = (request.POST.get("is_active") or "").strip().lower() in {
+                    "on",
+                    "true",
+                    "1",
+                }
+                if profile.user_id == request.user.id and not desired_active:
+                    messages.error(request, "You cannot deactivate your own account.")
+                else:
+                    if new_role in valid_roles and new_role != profile.role:
+                        profile.role = new_role
+                        profile.save(update_fields=["role"])
+                    if profile.user.is_active != desired_active:
+                        profile.user.is_active = desired_active
+                        profile.user.save(update_fields=["is_active"])
+                    _log_audit(
+                        request,
+                        "STAFF_UPDATED",
+                        school=target_school,
+                        target_ref=profile.user.username,
+                        details=f"role={profile.role}, active={profile.user.is_active}",
+                    )
+                    messages.success(request, f"Updated access for {profile.user.username}.")
+            return redirect(redirect_url)
+
+        messages.error(request, "Unknown settings action.")
+        return redirect(redirect_url)
+
+    staff_profiles = (
+        StaffProfile.objects.filter(school=target_school)
+        .select_related("user")
+        .order_by("role", "user__username")
+        if target_school is not None
+        else StaffProfile.objects.none()
+    )
+    return render(
+        request,
+        "wallet/school_settings.html",
+        {
+            "scoped_school": scoped_school,
+            "schools": schools,
+            "target_school": target_school,
+            "staff_profiles": staff_profiles,
+            "role_choices": StaffProfile.ROLE_CHOICES,
+        },
+    )

@@ -1,0 +1,109 @@
+{% extends "wallet/_public_base.html" %}
+{% block title %}CanteenPay | Stage 2 School KYC &amp; Bank Setup{% endblock %}
+{% block nav_schools %}active{% endblock %}
+{% block extra_style %}
+    <style>
+        .stage2-card {
+            max-width: 560px; margin: 0 auto; background: var(--card);
+            padding: 24px 22px; border-radius: 12px;
+            box-shadow: 0 4px 16px rgba(0,0,0,0.08);
+        }
+        h1 { font-size: 1.35rem; margin: 0 0 6px; color: var(--heading); }
+        .sub { color: var(--muted); font-size: 0.9rem; margin: 0 0 18px; line-height: 1.5; }
+        .badge-verified {
+            display: inline-block; padding: 4px 10px; border-radius: 999px;
+            background: var(--badge-bg); color: var(--badge-txt); border: 1px solid var(--badge-brd);
+            font-size: 0.78rem; font-weight: 700; margin-bottom: 14px;
+        }
+        label { display: block; margin: 12px 0 4px; font-size: 0.9rem; color: var(--label); font-weight: 600; }
+        input {
+            width: 100%; padding: 11px 12px; border: 1px solid var(--border);
+            border-radius: 8px; background: var(--input-bg); color: var(--input-txt); font-size: 0.98rem;
+        }
+        input:focus { outline: 2px solid var(--accent); border-color: var(--accent); }
+        .row-2 { display: grid; grid-template-columns: 1fr 1fr; gap: 12px; }
+        @media (max-width: 520px) { .row-2 { grid-template-columns: 1fr; } }
+        .btn-submit {
+            width: 100%; margin-top: 18px; padding: 13px; border: none; border-radius: 8px;
+            background: var(--accent); color: #fff; font-weight: 800; font-size: 1rem; cursor: pointer;
+        }
+        .btn-submit:hover { opacity: 0.93; }
+        .alert-err {
+            background: #fef2f2; color: #991b1b; border: 1px solid #fecaca;
+            border-radius: 8px; padding: 12px; margin-bottom: 14px; font-size: 0.9rem; font-weight: 600;
+        }
+        .alert-ok {
+            background: var(--breakdown-bg); color: var(--breakdown-txt);
+            border: 1px solid var(--breakdown-brd); border-radius: 8px; padding: 16px;
+            font-size: 0.94rem; line-height: 1.55;
+        }
+        .hint { font-size: 0.8rem; color: var(--muted); margin-top: 4px; }
+    </style>
+{% endblock %}
+{% block content %}
+<div class="stage2-card">
+    {% if invalid_token %}
+        <h1>Invalid or Expired Onboarding Link</h1>
+        <div class="alert-err">
+            This secure Stage 2 KYC link is invalid, expired (links remain active for 14 days), or the school has not yet been approved.
+        </div>
+        <p class="sub">
+            Please contact CanteenPay Uganda Support at <strong>amadilemajid10@gmail.com</strong> with your school reference number to receive a fresh onboarding link.
+        </p>
+        <a href="{% url 'school_register_page' %}" style="color:var(--accent); font-weight:700;">← Back to School Onboarding</a>
+    {% elif completed %}
+        <span class="badge-verified">✅ Stage 2 KYC Complete</span>
+        <h1>Settlement Details Received</h1>
+        <div class="alert-ok">
+            <strong>{{ req_obj.school_name }}</strong> ({{ req_obj.district }}) has completed Stage 2 KYC.<br><br>
+            <strong>Settlement Bank:</strong> {{ req_obj.bank_name }}{% if req_obj.bank_branch %} ({{ req_obj.bank_branch }}){% endif %}<br>
+            <strong>Account Name:</strong> {{ req_obj.bank_account_name }}<br>
+            <strong>Account Number:</strong> {{ req_obj.bank_account_number }}<br>
+            {% if req_obj.momo_merchant_code %}<strong>MoMo Merchant Code:</strong> {{ req_obj.momo_merchant_code }}<br>{% endif %}
+            <br>CanteenPay Ops will finalize your split-settlement subaccount and activate live parent deposits.
+        </div>
+    {% else %}
+        <span class="badge-verified">🔒 Secure Stage 2 Onboarding · {{ req_obj.school_name }}</span>
+        <h1>School Settlement &amp; KYC Documents</h1>
+        <p class="sub">
+            Welcome, <strong>{{ req_obj.contact_name }}</strong>. Your Stage 1 application (MoE: <strong>{{ req_obj.moe_reg_no }}</strong>) was approved. Submit your school's official bank account and verification documents below so parent top-ups settle directly to your school.
+        </p>
+
+        {% if form_error %}
+        <div class="alert-err">{{ form_error }}</div>
+        {% endif %}
+
+        <form method="post" enctype="multipart/form-data">
+            {% csrf_token %}
+            <label for="bank_name">Official School Bank Name *</label>
+            <input id="bank_name" name="bank_name" required placeholder="e.g. Stanbic Bank Uganda / Centenary Bank">
+
+            <label for="bank_account_name">Account Name (Must match school name) *</label>
+            <input id="bank_account_name" name="bank_account_name" required placeholder="e.g. {{ req_obj.school_name }}">
+
+            <div class="row-2">
+                <div>
+                    <label for="bank_account_number">Bank Account Number *</label>
+                    <input id="bank_account_number" name="bank_account_number" required placeholder="e.g. 9030012345678">
+                </div>
+                <div>
+                    <label for="bank_branch">Bank Branch</label>
+                    <input id="bank_branch" name="bank_branch" placeholder="e.g. Kampala Main">
+                </div>
+            </div>
+
+            <label for="momo_merchant_code">Official School MoMo Merchant Code (optional)</label>
+            <input id="momo_merchant_code" name="momo_merchant_code" placeholder="Optional MTN / Airtel merchant code">
+
+            <label for="licence_doc">MoES School Licence / Registration Certificate (PDF/JPG/PNG, max 5 MB)</label>
+            <input id="licence_doc" name="licence_doc" type="file" accept=".pdf,.jpg,.jpeg,.png">
+
+            <label for="bank_proof_doc">Bank Account Confirmation Letter / Stamped Statement Header</label>
+            <input id="bank_proof_doc" name="bank_proof_doc" type="file" accept=".pdf,.jpg,.jpeg,.png">
+            <p class="hint">Documents are stored confidentially under Uganda PDPA &amp; FIA 2013 verification controls.</p>
+
+            <button type="submit" class="btn-submit">Submit Stage 2 Settlement KYC →</button>
+        </form>
+    {% endif %}
+</div>
+{% endblock %}

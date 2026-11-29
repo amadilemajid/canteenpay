@@ -5,12 +5,14 @@ from django.contrib import admin, messages
 from django.contrib.auth.admin import UserAdmin as BaseUserAdmin
 from django.contrib.auth.hashers import make_password
 from django.contrib.auth.models import User
+from django.core.mail import send_mail
 from django.shortcuts import render
-from django.urls import path
+from django.urls import path, reverse
 from django.utils import timezone
 from django.utils.html import format_html
 
 from .import_service import build_pin_slip, import_students_csv, mint_pin
+from .kyc_service import make_stage2_token
 from .models import (
     AuditLog,
     BursarCashTopUp,
@@ -377,6 +379,7 @@ class SchoolOnboardingRequestAdmin(admin.ModelAdmin):
         "contact_phone",
         "phone_verified",
         "status_badge",
+        "stage2_completed_at",
         "created_at",
     )
     list_filter = ("status", "nin_verification_status", "school_type", "phone_verified", "district")
@@ -395,9 +398,18 @@ class SchoolOnboardingRequestAdmin(admin.ModelAdmin):
         "consent_version",
         "reviewed_by",
         "reviewed_at",
+        "stage2_link",
+        "stage2_completed_at",
         "created_at",
     )
     actions = ["approve_and_create_school", "mark_declined"]
+
+    @admin.display(description="Stage 2 Bank & Docs Link")
+    def stage2_link(self, obj):
+        if obj.status != "APPROVED":
+            return "Available after approval."
+        path_url = reverse("school_stage2_page", args=[make_stage2_token(obj.id)])
+        return format_html('<a href="{}" target="_blank">{}</a>', path_url, path_url)
 
     @admin.display(description="Status", ordering="status")
     def status_badge(self, obj):
@@ -418,8 +430,11 @@ class SchoolOnboardingRequestAdmin(admin.ModelAdmin):
 
     @admin.action(description="Approve KYC & Create School Record")
     def approve_and_create_school(self, request, queryset):
+        from django.conf import settings as django_settings
+
         created_schools = 0
         approved_count = 0
+        last_stage2_url = ""
         now = timezone.now()
         for req in queryset:
             school = School.objects.filter(name__iexact=req.school_name).first()
@@ -433,6 +448,28 @@ class SchoolOnboardingRequestAdmin(admin.ModelAdmin):
             req.reviewed_by = request.user
             req.reviewed_at = now
             req.save(update_fields=["status", "reviewed_by", "reviewed_at"])
+            token = make_stage2_token(req.id)
+            stage2_path = f"/schools/onboarding/stage2/{token}/"
+            try:
+                stage2_url = request.build_absolute_uri(stage2_path)
+            except Exception:
+                stage2_url = stage2_path
+            last_stage2_url = stage2_url
+            if req.contact_email:
+                send_mail(
+                    subject=f"CanteenPay Uganda — {req.school_name} Approved (Complete Stage 2 Bank Setup)",
+                    message=(
+                        f"Hello {req.contact_name},\n\n"
+                        f"Your school onboarding request for {req.school_name} has been approved.\n"
+                        f"Assigned CanteenPay Code Prefix: {school.code_prefix}\n\n"
+                        f"Please complete Stage 2 KYC (settlement bank account & school licence upload) "
+                        f"within 14 days using this secure link:\n{stage2_url}\n\n"
+                        f"Thank you,\nCanteenPay Uganda Onboarding Team"
+                    ),
+                    from_email=getattr(django_settings, "DEFAULT_FROM_EMAIL", "noreply@canteenpay.ug"),
+                    recipient_list=[req.contact_email],
+                    fail_silently=True,
+                )
             AuditLog.objects.create(
                 actor=request.user,
                 school=school,
@@ -441,9 +478,10 @@ class SchoolOnboardingRequestAdmin(admin.ModelAdmin):
                 details=f"Approved onboarding for {req.school_name} (MoE {req.moe_reg_no}, NIN {req.contact_nid}).",
             )
             approved_count += 1
+        extra_msg = f" Stage 2 link: {last_stage2_url}" if approved_count == 1 and last_stage2_url else ""
         self.message_user(
             request,
-            f"Approved {approved_count} onboarding request(s) ({created_schools} new School record(s) created).",
+            f"Approved {approved_count} onboarding request(s) ({created_schools} new School record(s) created).{extra_msg}",
             level=messages.SUCCESS,
         )
 

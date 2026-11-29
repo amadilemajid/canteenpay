@@ -1,4 +1,5 @@
 import json
+import re
 from datetime import timedelta
 from decimal import Decimal
 from unittest.mock import patch
@@ -2042,3 +2043,209 @@ class NextGenFintechEnhancementTests(TestCase):
         self.assertIsNotNone(req.reviewed_at)
         self.assertTrue(School.objects.filter(name="Arua Academy").exists())
         self.assertTrue(AuditLog.objects.filter(action="KYC_APPROVED").exists())
+
+    def test_kyc_stage2_signed_link_upload_and_school_settlement_sync(self):
+        import tempfile
+        from django.contrib.admin.sites import AdminSite
+        from django.core import mail
+        from django.core.files.uploadedfile import SimpleUploadedFile
+        from wallet.admin import SchoolOnboardingRequestAdmin
+        from wallet.kyc_service import make_stage2_token
+        from wallet.models import AuditLog, School, SchoolOnboardingRequest
+
+        # Invalid/tampered Stage 2 token returns 400 cleanly
+        bad_res = self.client.get("/schools/onboarding/stage2/bad-token-123/")
+        self.assertEqual(bad_res.status_code, 400)
+        self.assertIn("Invalid or Expired", bad_res.content.decode())
+
+        req = SchoolOnboardingRequest.objects.create(
+            school_name="Gulu Girls",
+            school_type="PRIVATE",
+            moe_reg_no="ME/22/8899",
+            district="Gulu",
+            contact_name="Bursar Apio",
+            contact_nid="CF89010101ABCD",
+            nin_verification_status="FORMAT_VALID",
+            contact_phone="256772444555",
+            contact_email="bursar@gulugirls.ug",
+            phone_verified=True,
+        )
+        ma = SchoolOnboardingRequestAdmin(SchoolOnboardingRequest, AdminSite())
+        fake_req = self.client.request().wsgi_request
+        fake_req.user = User.objects.create_superuser("admin_s2", "ops@canteenpay.ug", "StrongPass123!")
+        fake_req._messages = []
+        with override_settings(EMAIL_BACKEND="django.core.mail.backends.locmem.EmailBackend"):
+            with patch.object(ma, "message_user"):
+                ma.approve_and_create_school(fake_req, SchoolOnboardingRequest.objects.filter(pk=req.pk))
+        self.assertEqual(len(mail.outbox), 1)
+        m = re.search(r"/schools/onboarding/stage2/([^/]+)/", mail.outbox[0].body)
+        self.assertIsNotNone(m, "Expected Stage 2 onboarding link in approval email")
+        token = m.group(1)
+
+        get_res = self.client.get(f"/schools/onboarding/stage2/{token}/")
+        self.assertEqual(get_res.status_code, 200)
+        self.assertIn("Gulu Girls", get_res.content.decode())
+
+        with tempfile.TemporaryDirectory() as media_dir:
+            with override_settings(MEDIA_ROOT=media_dir):
+                bad_file_res = self.client.post(
+                    f"/schools/onboarding/stage2/{token}/",
+                    {
+                        "bank_name": "Stanbic Bank",
+                        "bank_account_name": "Gulu Girls Secondary School",
+                        "bank_account_number": "9030099887766",
+                        "licence_doc": SimpleUploadedFile("script.exe", b"MZ", content_type="application/octet-stream"),
+                    },
+                )
+                self.assertEqual(bad_file_res.status_code, 200)
+                self.assertIn("PDF, JPG, or PNG", bad_file_res.content.decode())
+
+                ok_res = self.client.post(
+                    f"/schools/onboarding/stage2/{token}/",
+                    {
+                        "bank_name": "Stanbic Bank Uganda",
+                        "bank_account_name": "Gulu Girls Secondary School",
+                        "bank_account_number": "9030099887766",
+                        "bank_branch": "Gulu Branch",
+                        "momo_merchant_code": "123456",
+                        "licence_doc": SimpleUploadedFile("licence.pdf", b"%PDF-1.4 test", content_type="application/pdf"),
+                        "bank_proof_doc": SimpleUploadedFile("bank.png", b"\x89PNG\r\n\x1a\n", content_type="image/png"),
+                    },
+                )
+                self.assertEqual(ok_res.status_code, 200)
+                self.assertIn("Settlement Details Received", ok_res.content.decode())
+
+        req.refresh_from_db()
+        self.assertIsNotNone(req.stage2_completed_at)
+        self.assertEqual(req.bank_account_number, "9030099887766")
+        school = School.objects.get(name="Gulu Girls")
+        self.assertIn("9030099887766", school.settlement_account_details)
+        self.assertEqual(school.momo_merchant_code, "123456")
+        self.assertTrue(AuditLog.objects.filter(action="KYC_STAGE2_SUBMITTED", school=school).exists())
+
+    def test_school_settings_staff_management_single_student_cards_and_404(self):
+        from wallet.models import AuditLog, StaffProfile
+
+        # 1. RBAC: CANTEEN and BURSAR blocked from /school/settings/ (403); HEADTEACHER allowed
+        canteen = User.objects.create_user(username="set_canteen", password="StrongPassword123!", is_staff=True)
+        StaffProfile.objects.create(user=canteen, school=self.school_a, role="CANTEEN")
+        self.client.login(username="set_canteen", password="StrongPassword123!")
+        self.assertEqual(self.client.get("/school/settings/").status_code, 403)
+        self.assertEqual(self.client.post("/report/cards/", {"action": "create_student"}).status_code, 403)
+
+        bursar = User.objects.create_user(username="set_bursar", password="StrongPassword123!", is_staff=True)
+        StaffProfile.objects.create(user=bursar, school=self.school_a, role="BURSAR")
+        self.client.login(username="set_bursar", password="StrongPassword123!")
+        self.assertEqual(self.client.get("/school/settings/").status_code, 403)
+
+        head = User.objects.create_user(username="set_head", password="StrongPassword123!", is_staff=True)
+        StaffProfile.objects.create(user=head, school=self.school_a, role="HEADTEACHER")
+        self.client.login(username="set_head", password="StrongPassword123!")
+        head_get = self.client.get("/school/settings/")
+        self.assertEqual(head_get.status_code, 200)
+        self.assertIn("School Settings", head_get.content.decode())
+
+        # 2. Headteacher updates school limits & creates/suspends scoped staff
+        upd_res = self.client.post(
+            "/school/settings/",
+            {
+                "action": "update_school",
+                "daily_spend_limit": "8000",
+                "low_balance_threshold": "1500",
+                "settlement_account_details": "Centenary Bank - 3100011223",
+                "momo_merchant_code": "MOMO99",
+            },
+        )
+        self.assertRedirects(upd_res, "/school/settings/")
+        self.school_a.refresh_from_db()
+        self.assertEqual(self.school_a.daily_spend_limit, Decimal("8000.00"))
+        self.assertEqual(self.school_a.low_balance_threshold, Decimal("1500.00"))
+        self.assertTrue(AuditLog.objects.filter(action="SCHOOL_SETTINGS_UPDATED", school=self.school_a).exists())
+
+        staff_res = self.client.post(
+            "/school/settings/",
+            {
+                "action": "create_staff",
+                "first_name": "Sarah",
+                "last_name": "Namono",
+                "username": "sarah_kiosk",
+                "email": "sarah@schoola.ug",
+                "role": "CANTEEN",
+                "password": "TempPass123!",
+            },
+        )
+        self.assertRedirects(staff_res, "/school/settings/")
+        new_staff = User.objects.get(username="sarah_kiosk")
+        self.assertTrue(new_staff.is_staff)
+        self.assertEqual(new_staff.staff_profile.school, self.school_a)
+        self.assertEqual(new_staff.staff_profile.role, "CANTEEN")
+
+        toggle_res = self.client.post(
+            "/school/settings/",
+            {
+                "action": "toggle_staff",
+                "profile_id": str(new_staff.staff_profile.pk),
+                "role": "BURSAR",
+                "is_active": "",
+            },
+        )
+        self.assertRedirects(toggle_res, "/school/settings/")
+        new_staff.refresh_from_db()
+        new_staff.staff_profile.refresh_from_db()
+        self.assertFalse(new_staff.is_active)
+        self.assertEqual(new_staff.staff_profile.role, "BURSAR")
+
+        # 3. Single student creation, edit, and PIN reset in /report/cards/ (with cross-school isolation)
+        other_stu = Student.objects.create(school=self.school_b, full_name="Other Kid", class_stream="P.1")
+        other_stu.set_pin("1234")
+        other_stu.save()
+
+        self.client.login(username="set_bursar", password="StrongPassword123!")
+        with patch("wallet.views.send_welcome_pin_sms") as mock_sms:
+            create_res = self.client.post(
+                "/report/cards/",
+                {
+                    "action": "create_student",
+                    "full_name": "Okello Ivan",
+                    "class_stream": "P.6 East",
+                    "parent_phone": "0772666777",
+                    "pin": "",
+                    "daily_spend_limit": "6000",
+                },
+            )
+            self.assertEqual(create_res.status_code, 200)
+            self.assertIn("Okello Ivan", create_res.content.decode())
+            mock_sms.assert_called_once()
+
+        created_stu = Student.objects.get(full_name="Okello Ivan")
+        self.assertEqual(created_stu.school, self.school_a)
+        self.assertEqual(created_stu.daily_spend_limit, Decimal("6000.00"))
+
+        with patch("wallet.views.send_welcome_pin_sms") as mock_reset_sms:
+            reset_res = self.client.post(
+                "/report/cards/",
+                {"action": "reset_pin", "student_pk": str(created_stu.pk)},
+            )
+            self.assertEqual(reset_res.status_code, 200)
+            self.assertRegex(reset_res.content.decode(), r'<span class="pin">\d{4}</span>')
+            mock_reset_sms.assert_called_once()
+
+        # Cross-school edit attempt is blocked
+        self.client.post(
+            "/report/cards/",
+            {
+                "action": "update_student",
+                "student_pk": str(other_stu.pk),
+                "full_name": "Hacked",
+                "class_stream": "P.1",
+                "is_active": "on",
+            },
+        )
+        other_stu.refresh_from_db()
+        self.assertEqual(other_stu.full_name, "Other Kid")
+
+        # 4. Custom branded 404 page
+        with override_settings(DEBUG=False, ALLOWED_HOSTS=["testserver"]):
+            nf_res = self.client.get("/does-not-exist-404-check/")
+        self.assertEqual(nf_res.status_code, 404)
+        self.assertIn("Page Not Found", nf_res.content.decode())

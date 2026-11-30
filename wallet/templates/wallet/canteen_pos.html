@@ -214,6 +214,11 @@
     <label for="itemPreset">Item Bought <span style="font-weight:400;color:var(--muted);font-size:0.8rem;">(optional)</span></label>
     <select id="itemPreset" class="pos-select" onchange="onItemPresetChange()">
         <option value="">-- Select canteen item (optional) --</option>
+        {% if has_custom_menu %}
+            {% for item in menu_items %}
+            <option value="{{ item.name }}"{% if item.price %} data-price="{{ item.price }}"{% endif %}>{{ item.name }}{% if item.price %} — UGX {{ item.price }}{% endif %}</option>
+            {% endfor %}
+        {% else %}
         <option value="Chapati">Chapati</option>
         <option value="Rolex">Rolex</option>
         <option value="Mandazi (Single)">Mandazi (Single)</option>
@@ -234,6 +239,7 @@
         <option value="Cake Slice">Cake Slice</option>
         <option value="Sweets / Candy">Sweets / Candy</option>
         <option value="Milk">Milk</option>
+        {% endif %}
         <option value="__custom__">Other / Custom item…</option>
     </select>
     <!-- Shown only when "Other / Custom" is selected -->
@@ -803,8 +809,17 @@
         customInput.value = sel.value;
         customInput.style.display = "none";
         counter.style.display = "none";
-        // No price auto-fill — amount stays independent
-        document.getElementById("amountPreset").focus();
+        const selectedOpt = sel.options[sel.selectedIndex];
+        const suggestedPrice = selectedOpt && selectedOpt.dataset ? parseInt(selectedOpt.dataset.price || "", 10) : NaN;
+        if (!isNaN(suggestedPrice) && suggestedPrice > 0) {
+            orderAmount.value = suggestedPrice.toLocaleString("en-UG");
+            syncAmountDropdown(suggestedPrice);
+            resetCheckoutKey();
+            updateConfirmChargeBanner();
+            document.getElementById("studentPin").focus();
+        } else {
+            document.getElementById("amountPreset").focus();
+        }
     }
 
     function onAmountPresetChange() {

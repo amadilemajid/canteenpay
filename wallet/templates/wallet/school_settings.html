@@ -125,6 +125,91 @@
     </div>
 
     <section class="panel">
+        <h2>🍽️ Canteen Menu Items ({{ menu_items|length }})</h2>
+        <p class="sub">Items shown to canteen attendants in the POS item picker. If none are set, the POS shows system defaults.</p>
+
+        {% if menu_items %}
+        <div style="overflow-x:auto; margin-bottom:14px;">
+            <table>
+                <thead>
+                    <tr>
+                        <th>Item Name</th>
+                        <th>Default Price (UGX)</th>
+                        <th>Sort Order</th>
+                        <th>Status</th>
+                        <th>Actions</th>
+                    </tr>
+                </thead>
+                <tbody>
+                {% for item in menu_items %}
+                    <tr>
+                        <td><strong>{{ item.name }}</strong></td>
+                        <td>{{ item.default_price|default:"—" }}</td>
+                        <td>{{ item.sort_order }}</td>
+                        <td>
+                            {% if item.is_active %}
+                                <span class="badge badge-on">Active</span>
+                            {% else %}
+                                <span class="badge badge-off">Inactive</span>
+                            {% endif %}
+                        </td>
+                        <td style="display:flex; gap:6px; flex-wrap:wrap;">
+                            <form method="post" style="margin:0;">
+                                {% csrf_token %}
+                                <input type="hidden" name="action" value="toggle_menu_item">
+                                <input type="hidden" name="school_id" value="{{ target_school.pk }}">
+                                <input type="hidden" name="item_id" value="{{ item.pk }}">
+                                <button type="submit" class="btn-sm">
+                                    {% if item.is_active %}Disable{% else %}Enable{% endif %}
+                                </button>
+                            </form>
+                            <form method="post" style="margin:0;"
+                                  onsubmit="return confirm('Delete menu item {{ item.name }}?');">
+                                {% csrf_token %}
+                                <input type="hidden" name="action" value="delete_menu_item">
+                                <input type="hidden" name="school_id" value="{{ target_school.pk }}">
+                                <input type="hidden" name="item_id" value="{{ item.pk }}">
+                                <button type="submit" class="btn-sm"
+                                        style="border-color:#ef4444; color:#f87171;">🗑 Delete</button>
+                            </form>
+                        </td>
+                    </tr>
+                {% endfor %}
+                </tbody>
+            </table>
+        </div>
+        {% else %}
+            <p class="sub">No menu items yet. Add items below to customise the POS picker for {{ target_school.name }}.</p>
+        {% endif %}
+
+        <!-- Add new item form -->
+        <form method="post" style="margin-top:4px;">
+            {% csrf_token %}
+            <input type="hidden" name="action" value="add_menu_item">
+            <input type="hidden" name="school_id" value="{{ target_school.pk }}">
+            <div class="row-2" style="margin-bottom:10px;">
+                <div>
+                    <label for="item_name" style="font-size:0.82rem; color:var(--label);">Item Name *</label>
+                    <input type="text" id="item_name" name="item_name" placeholder="e.g. Chapati" maxlength="100" required>
+                </div>
+                <div>
+                    <label for="default_price" style="font-size:0.82rem; color:var(--label);">Default Price (UGX, optional)</label>
+                    <input type="text" id="default_price" name="default_price" placeholder="e.g. 1000" inputmode="numeric">
+                </div>
+            </div>
+            <div style="margin-bottom:10px;">
+                <label for="sort_order" style="font-size:0.82rem; color:var(--label);">Sort Order (0 = first)</label>
+                <input type="number" id="sort_order" name="sort_order" value="0" min="0" max="999" style="width:120px;">
+            </div>
+            <button type="submit" style="
+                padding:10px 20px; background:var(--accent); color:#fff;
+                border:none; border-radius:7px; font-weight:700; cursor:pointer; font-size:0.9rem;">
+                ➕ Add Menu Item
+            </button>
+        </form>
+    </section>
+
+    <section class="panel">
         <h2>👥 Active &amp; Inactive School Staff ({{ staff_profiles|length }})</h2>
         <p class="sub">Changes are recorded in the compliance audit log.</p>
         {% if staff_profiles %}

@@ -38,9 +38,11 @@ from .aggregator_service import (
 )
 from .import_service import build_pin_slip, format_4digit_pin, import_students_csv, mint_pin
 from .kyc_service import normalize_nin, read_stage2_token, verify_uganda_nin
+from django.core.paginator import Paginator
 from .models import (
     AuditLog,
     BursarCashTopUp,
+    CanteenMenuItem,
     CanteenOrder,
     CanteenRefund,
     School,
@@ -777,6 +779,23 @@ def canteen_pos_page(request):
         }
         for order in shift_qs.select_related("student").order_by("-created_at")[:5]
     ]
+    # School-configured menu items; fall back to empty so template shows defaults
+    menu_items = (
+        list(
+            CanteenMenuItem.objects.filter(
+                school=scoped_school, is_active=True
+            ).values("name", "default_price")
+        )
+        if scoped_school is not None
+        else []
+    )
+    formatted_menu_items = [
+        {
+            "name": m["name"],
+            "price": int(m["default_price"]) if m["default_price"] else None,
+        }
+        for m in menu_items
+    ]
     return render(
         request,
         "wallet/canteen_pos.html",
@@ -785,6 +804,8 @@ def canteen_pos_page(request):
             "shift_total": int(shift_agg["total"] or 0),
             "shift_count": shift_agg["count"] or 0,
             "recent_orders_json": json.dumps(recent_orders),
+            "menu_items": formatted_menu_items,
+            "has_custom_menu": bool(formatted_menu_items),
         },
     )
 
@@ -1887,6 +1908,7 @@ def bursar_daily_report(request):
     and processes audited physical cash-in deposits or in-page refunds from the bursar desk.
     Runs a lightweight reconciliation pass on PENDING top-ups each GET load.
     Respects school scoping when the staff account is bound to a school.
+    Supports optional ?from_date=&to_date= for a date-range term reconciliation summary.
     """
     report_date = _parse_report_date(
         request.GET.get("date") or request.POST.get("report_date")
@@ -2063,6 +2085,89 @@ def bursar_daily_report(request):
             report_date, schools_data, attendant_breakdown, top_items, recent_cash_topups
         )
 
+    # ── Optional date-range term reconciliation ──────────────────────────────
+    today = timezone.localdate()
+    range_from = _parse_date_param(request.GET.get("from_date"), None)
+    range_to = _parse_date_param(request.GET.get("to_date"), None)
+    range_mode = range_from is not None and range_to is not None
+    if range_mode and range_to < range_from:
+        range_to = range_from
+
+    range_data = []
+    if range_mode:
+        range_schools_qs = (
+            School.objects.filter(pk=scoped_school.pk)
+            if scoped_school is not None
+            else School.objects.all()
+        )
+        for school in range_schools_qs:
+            ro = CanteenOrder.objects.filter(
+                student__school=school,
+                created_at__date__gte=range_from,
+                created_at__date__lte=range_to,
+            ).aggregate(total_sales=Sum("amount"), order_count=Count("id"))
+            rr = (
+                CanteenRefund.objects.filter(
+                    order__student__school=school,
+                    order__created_at__date__gte=range_from,
+                    order__created_at__date__lte=range_to,
+                ).aggregate(total=Sum("amount"))["total"]
+                or Decimal("0.00")
+            )
+            rt = WalletTopUp.objects.filter(
+                student__school=school,
+                status="SUCCESSFUL",
+                created_at__date__gte=range_from,
+                created_at__date__lte=range_to,
+            ).aggregate(total_topups=Sum("amount"), total_fees=Sum("platform_fee"), topup_count=Count("id"))
+            rc = BursarCashTopUp.objects.filter(
+                student__school=school,
+                created_at__date__gte=range_from,
+                created_at__date__lte=range_to,
+            ).aggregate(total_cash=Sum("amount"), cash_count=Count("id"))
+
+            gross_sales = ro["total_sales"] or Decimal("0.00")
+            range_data.append(
+                {
+                    "school_name": school.name,
+                    "online_topups": rt["total_topups"] or 0,
+                    "online_topup_count": rt["topup_count"] or 0,
+                    "cash_topups": rc["total_cash"] or 0,
+                    "cash_topup_count": rc["cash_count"] or 0,
+                    "canteen_sales": max(gross_sales - rr, Decimal("0.00")),
+                    "order_count": ro["order_count"] or 0,
+                    "refund_total": rr,
+                    "platform_revenue": rt["total_fees"] or 0,
+                }
+            )
+
+    if (request.GET.get("export") or "").strip().lower() == "range_csv" and range_mode:
+        buf = io.StringIO()
+        writer = csv.writer(buf)
+        writer.writerow([
+            "School", "Online Top-Ups (UGX)", "Top-Up Count",
+            "Cash Top-Ups (UGX)", "Cash Count",
+            "Net Canteen Sales (UGX)", "Order Count",
+            "Refunds (UGX)", "Platform Revenue (UGX)",
+        ])
+        for row in range_data:
+            writer.writerow([
+                row["school_name"],
+                int(row["online_topups"]),
+                row["online_topup_count"],
+                int(row["cash_topups"]),
+                row["cash_topup_count"],
+                int(row["canteen_sales"]),
+                row["order_count"],
+                int(row["refund_total"]),
+                int(row["platform_revenue"]),
+            ])
+        res = HttpResponse(buf.getvalue(), content_type="text/csv; charset=utf-8")
+        res["Content-Disposition"] = (
+            f'attachment; filename="canteenpay-reconciliation-{range_from:%Y-%m-%d}-to-{range_to:%Y-%m-%d}.csv"'
+        )
+        return res
+
     return render(
         request,
         "wallet/bursar_report.html",
@@ -2075,6 +2180,11 @@ def bursar_daily_report(request):
             "daily_orders": daily_orders,
             "recent_cash_topups": recent_cash_topups,
             "total_cash_collected": total_cash_collected,
+            "range_mode": range_mode,
+            "range_from": range_from,
+            "range_to": range_to,
+            "range_data": range_data,
+            "today": today,
         },
     )
 
@@ -2489,6 +2599,78 @@ def school_settings_page(request):
                     messages.success(request, f"Updated access for {profile.user.username}.")
             return redirect(redirect_url)
 
+        if action == "add_menu_item":
+            item_name = (request.POST.get("item_name") or "").strip()[:100]
+            raw_price = (request.POST.get("default_price") or "").replace(",", "").strip()
+            sort_raw = (request.POST.get("sort_order") or "0").strip()
+            try:
+                sort_order = max(0, int(sort_raw))
+            except ValueError:
+                sort_order = 0
+            price = None
+            price_err = None
+            if raw_price:
+                price, price_err = _parse_optional_ugx(raw_price, allow_zero=False)
+            if not item_name:
+                messages.error(request, "Item name is required.")
+            elif price_err:
+                messages.error(request, f"Default price: {price_err}")
+            elif CanteenMenuItem.objects.filter(school=target_school, name__iexact=item_name).exists():
+                messages.error(request, f"Item '{item_name}' already exists in this school's menu.")
+            else:
+                CanteenMenuItem.objects.create(
+                    school=target_school,
+                    name=item_name,
+                    default_price=price,
+                    sort_order=sort_order,
+                )
+                _log_audit(
+                    request,
+                    "MENU_ITEM_ADDED",
+                    school=target_school,
+                    target_ref=target_school.code_prefix,
+                    details=f"Added menu item '{item_name}' (price={price}) to {target_school.name}.",
+                )
+                messages.success(request, f"Menu item '{item_name}' added.")
+            return redirect(redirect_url)
+
+        if action == "toggle_menu_item":
+            item_id = (request.POST.get("item_id") or "").strip()
+            item = CanteenMenuItem.objects.filter(pk=item_id, school=target_school).first()
+            if item is None:
+                messages.error(request, "Menu item not found.")
+            else:
+                item.is_active = not item.is_active
+                item.save(update_fields=["is_active"])
+                state = "enabled" if item.is_active else "disabled"
+                _log_audit(
+                    request,
+                    "MENU_ITEM_TOGGLED",
+                    school=target_school,
+                    target_ref=target_school.code_prefix,
+                    details=f"Menu item '{item.name}' {state} for {target_school.name}.",
+                )
+                messages.success(request, f"Menu item '{item.name}' {state}.")
+            return redirect(redirect_url)
+
+        if action == "delete_menu_item":
+            item_id = (request.POST.get("item_id") or "").strip()
+            item = CanteenMenuItem.objects.filter(pk=item_id, school=target_school).first()
+            if item is None:
+                messages.error(request, "Menu item not found.")
+            else:
+                name_bk = item.name
+                item.delete()
+                _log_audit(
+                    request,
+                    "MENU_ITEM_DELETED",
+                    school=target_school,
+                    target_ref=target_school.code_prefix,
+                    details=f"Deleted menu item '{name_bk}' from {target_school.name}.",
+                )
+                messages.success(request, f"Menu item '{name_bk}' deleted.")
+            return redirect(redirect_url)
+
         messages.error(request, "Unknown settings action.")
         return redirect(redirect_url)
 
@@ -2499,6 +2681,11 @@ def school_settings_page(request):
         if target_school is not None
         else StaffProfile.objects.none()
     )
+    menu_items = (
+        CanteenMenuItem.objects.filter(school=target_school)
+        if target_school is not None
+        else CanteenMenuItem.objects.none()
+    )
     return render(
         request,
         "wallet/school_settings.html",
@@ -2508,5 +2695,94 @@ def school_settings_page(request):
             "target_school": target_school,
             "staff_profiles": staff_profiles,
             "role_choices": StaffProfile.ROLE_CHOICES,
+            "menu_items": menu_items,
+        },
+    )
+
+
+# ─── Date-range helper ───────────────────────────────────────────────────────
+
+def _parse_date_param(raw: str | None, fallback):
+    """Parse a YYYY-MM-DD date string; return fallback on failure."""
+    if not raw:
+        return fallback
+    try:
+        return datetime.strptime(raw.strip(), "%Y-%m-%d").date()
+    except ValueError:
+        return fallback
+
+
+# ─── Audit Log viewer ─────────────────────────────────────────────────────────
+
+@staff_member_required(login_url="/staff/login/")
+def audit_log_page(request):
+    """In-app audit log viewer for headteachers and platform admins."""
+    if not _can_manage_school_settings(request.user):
+        return HttpResponse("Forbidden: headteacher or platform admin role required.", status=403)
+
+    scoped_school = _user_scoped_school(request.user)
+    today = timezone.localdate()
+
+    # Filter params
+    action_filter = (request.GET.get("action_filter") or "").strip()
+    from_date = _parse_date_param(request.GET.get("from_date"), today)
+    to_date = _parse_date_param(request.GET.get("to_date"), today)
+    if to_date < from_date:
+        to_date = from_date
+
+    qs = AuditLog.objects.filter(created_at__date__gte=from_date, created_at__date__lte=to_date)
+    if scoped_school is not None:
+        qs = qs.filter(school=scoped_school)
+    if action_filter:
+        qs = qs.filter(action__iexact=action_filter)
+    qs = qs.select_related("actor", "school").order_by("-created_at")
+
+    # CSV export
+    if (request.GET.get("export") or "").strip().lower() == "csv":
+        buf = io.StringIO()
+        writer = csv.writer(buf)
+        writer.writerow(["Date/Time", "Action", "Actor", "School", "Target Ref", "Details", "IP Address"])
+        for entry in qs:
+            writer.writerow([
+                timezone.localtime(entry.created_at).strftime("%Y-%m-%d %H:%M:%S"),
+                entry.action,
+                entry.actor.username if entry.actor else "",
+                entry.school.name if entry.school else "",
+                entry.target_ref,
+                entry.details,
+                entry.ip_address,
+            ])
+        res = HttpResponse(buf.getvalue(), content_type="text/csv; charset=utf-8")
+        res["Content-Disposition"] = (
+            f'attachment; filename="audit-log-{from_date:%Y-%m-%d}-to-{to_date:%Y-%m-%d}.csv"'
+        )
+        return res
+
+    # Pagination — 50 per page
+    paginator = Paginator(qs, 50)
+    page_num = request.GET.get("page") or "1"
+    try:
+        page_obj = paginator.page(int(page_num))
+    except Exception:
+        page_obj = paginator.page(1)
+
+    # Distinct action choices for the filter dropdown
+    action_choices = (
+        AuditLog.objects.filter(school=scoped_school)
+        if scoped_school is not None
+        else AuditLog.objects
+    ).values_list("action", flat=True).order_by("action").distinct()
+
+    return render(
+        request,
+        "wallet/audit_log.html",
+        {
+            "scoped_school": scoped_school,
+            "page_obj": page_obj,
+            "from_date": from_date,
+            "to_date": to_date,
+            "action_filter": action_filter,
+            "action_choices": action_choices,
+            "total_count": qs.count(),
         },
     )

@@ -2272,3 +2272,258 @@ class NextGenFintechEnhancementTests(TestCase):
             nf_res = self.client.get("/does-not-exist-404-check/")
         self.assertEqual(nf_res.status_code, 404)
         self.assertIn("Page Not Found", nf_res.content.decode())
+
+    def test_canteen_menu_school_scoping_and_pos_integration(self):
+        from wallet.models import AuditLog, CanteenMenuItem, StaffProfile
+
+        head_a = User.objects.create_user(
+            username="menu_head_a", password="StrongPassword123!", is_staff=True
+        )
+        StaffProfile.objects.create(user=head_a, school=self.school_a, role="HEADTEACHER")
+        canteen_a = User.objects.create_user(
+            username="menu_canteen_a", password="StrongPassword123!", is_staff=True
+        )
+        StaffProfile.objects.create(user=canteen_a, school=self.school_a, role="CANTEEN")
+        canteen_b = User.objects.create_user(
+            username="menu_canteen_b", password="StrongPassword123!", is_staff=True
+        )
+        StaffProfile.objects.create(user=canteen_b, school=self.school_b, role="CANTEEN")
+
+        # 1. Headteacher adds custom menu items for school_a
+        self.client.login(username="menu_head_a", password="StrongPassword123!")
+        res1 = self.client.post(
+            "/school/settings/",
+            {
+                "action": "add_menu_item",
+                "item_name": "Rolex Special",
+                "default_price": "2,500",
+                "sort_order": "1",
+            },
+        )
+        self.assertRedirects(res1, "/school/settings/")
+        res2 = self.client.post(
+            "/school/settings/",
+            {
+                "action": "add_menu_item",
+                "item_name": "Cold Juice",
+                "default_price": "1500",
+                "sort_order": "2",
+            },
+        )
+        self.assertRedirects(res2, "/school/settings/")
+        self.assertEqual(CanteenMenuItem.objects.filter(school=self.school_a).count(), 2)
+        self.assertTrue(
+            AuditLog.objects.filter(action="MENU_ITEM_ADDED", school=self.school_a).exists()
+        )
+
+        # Duplicate item name rejected
+        dup_res = self.client.post(
+            "/school/settings/",
+            {"action": "add_menu_item", "item_name": "rolex special", "default_price": "3000"},
+            follow=True,
+        )
+        self.assertIn("already exists", dup_res.content.decode())
+        self.assertEqual(CanteenMenuItem.objects.filter(school=self.school_a).count(), 2)
+
+        # 2. Canteen attendant at school_a sees custom items (not system defaults)
+        self.client.login(username="menu_canteen_a", password="StrongPassword123!")
+        pos_a = self.client.get("/pos/").content.decode()
+        self.assertIn("Rolex Special", pos_a)
+        self.assertIn('data-price="2500"', pos_a)
+        self.assertIn("Cold Juice", pos_a)
+        self.assertNotIn("Cassava / Matooke", pos_a)
+
+        # 3. Canteen attendant at school_b sees system defaults (cross-school isolation)
+        self.client.login(username="menu_canteen_b", password="StrongPassword123!")
+        pos_b = self.client.get("/pos/").content.decode()
+        self.assertIn("Cassava / Matooke", pos_b)
+        self.assertNotIn("Rolex Special", pos_b)
+
+        # 4. Disable & delete item for school_a
+        self.client.login(username="menu_head_a", password="StrongPassword123!")
+        cold_juice = CanteenMenuItem.objects.get(school=self.school_a, name="Cold Juice")
+        self.client.post(
+            "/school/settings/",
+            {"action": "toggle_menu_item", "item_id": str(cold_juice.pk)},
+        )
+        cold_juice.refresh_from_db()
+        self.assertFalse(cold_juice.is_active)
+
+        self.client.login(username="menu_canteen_a", password="StrongPassword123!")
+        pos_a_after_toggle = self.client.get("/pos/").content.decode()
+        self.assertIn("Rolex Special", pos_a_after_toggle)
+        self.assertNotIn("Cold Juice", pos_a_after_toggle)
+
+        self.client.login(username="menu_head_a", password="StrongPassword123!")
+        self.client.post(
+            "/school/settings/",
+            {"action": "delete_menu_item", "item_id": str(cold_juice.pk)},
+        )
+        self.assertFalse(CanteenMenuItem.objects.filter(pk=cold_juice.pk).exists())
+        self.assertTrue(
+            AuditLog.objects.filter(action="MENU_ITEM_DELETED", school=self.school_a).exists()
+        )
+
+    def test_audit_log_viewer_rbac_filtering_and_csv(self):
+        from wallet.models import AuditLog, StaffProfile
+
+        canteen = User.objects.create_user(
+            username="audit_canteen", password="StrongPassword123!", is_staff=True
+        )
+        StaffProfile.objects.create(user=canteen, school=self.school_a, role="CANTEEN")
+        bursar = User.objects.create_user(
+            username="audit_bursar", password="StrongPassword123!", is_staff=True
+        )
+        StaffProfile.objects.create(user=bursar, school=self.school_a, role="BURSAR")
+        head_a = User.objects.create_user(
+            username="audit_head_a", password="StrongPassword123!", is_staff=True
+        )
+        StaffProfile.objects.create(user=head_a, school=self.school_a, role="HEADTEACHER")
+
+        AuditLog.objects.create(
+            actor=head_a,
+            school=self.school_a,
+            action="PIN_RESET",
+            target_ref=self.student_a.student_reg_no,
+            details="Reset student PIN for parent request",
+        )
+        AuditLog.objects.create(
+            actor=head_a,
+            school=self.school_a,
+            action="CASH_TOPUP",
+            target_ref=self.student_a.student_reg_no,
+            details="Desk cash top-up UGX 10000",
+        )
+        AuditLog.objects.create(
+            actor=None,
+            school=self.school_b,
+            action="PIN_RESET",
+            target_ref="BRG-9999",
+            details="Secret School B audit entry",
+        )
+
+        # 1. RBAC: CANTEEN and BURSAR get 403
+        self.client.login(username="audit_canteen", password="StrongPassword123!")
+        self.assertEqual(self.client.get("/school/audit-log/").status_code, 403)
+        self.client.login(username="audit_bursar", password="StrongPassword123!")
+        self.assertEqual(self.client.get("/school/audit-log/").status_code, 403)
+
+        # 2. HEADTEACHER sees only school_a entries and sidebar link
+        self.client.login(username="audit_head_a", password="StrongPassword123!")
+        today_str = timezone.localdate().strftime("%Y-%m-%d")
+        res = self.client.get(f"/school/audit-log/?from_date={today_str}&to_date={today_str}")
+        self.assertEqual(res.status_code, 200)
+        html = res.content.decode()
+        self.assertIn("Audit Log", html)
+        self.assertIn("Reset student PIN for parent request", html)
+        self.assertIn("Desk cash top-up UGX 10000", html)
+        self.assertNotIn("Secret School B audit entry", html)
+
+        # 3. Action filter narrows entries
+        filt_res = self.client.get(
+            f"/school/audit-log/?from_date={today_str}&to_date={today_str}&action_filter=PIN_RESET"
+        )
+        filt_html = filt_res.content.decode()
+        self.assertIn("Reset student PIN for parent request", filt_html)
+        self.assertNotIn("Desk cash top-up UGX 10000", filt_html)
+
+        # 4. CSV export returns school_a filtered CSV only
+        csv_res = self.client.get(
+            f"/school/audit-log/?from_date={today_str}&to_date={today_str}&action_filter=PIN_RESET&export=csv"
+        )
+        self.assertEqual(csv_res.status_code, 200)
+        self.assertIn("text/csv", csv_res["Content-Type"])
+        self.assertIn("audit-log-", csv_res["Content-Disposition"])
+        csv_body = csv_res.content.decode()
+        self.assertIn("Action,Actor,School,Target Ref,Details,IP Address", csv_body)
+        self.assertIn("Reset student PIN for parent request", csv_body)
+        self.assertNotIn("Secret School B audit entry", csv_body)
+
+    def test_date_range_reconciliation_and_csv(self):
+        from wallet.models import CanteenRefund, StaffProfile
+
+        bursar_a = User.objects.create_user(
+            username="range_bursar_a", password="StrongPassword123!", is_staff=True
+        )
+        StaffProfile.objects.create(user=bursar_a, school=self.school_a, role="BURSAR")
+
+        today = timezone.localdate()
+        ten_days_ago = timezone.now() - timedelta(days=10)
+        old_date_str = ten_days_ago.astimezone(timezone.get_current_timezone()).strftime("%Y-%m-%d")
+        today_str = today.strftime("%Y-%m-%d")
+
+        # Day -10 order + refund for school_a
+        old_order = CanteenOrder.objects.create(
+            student=self.student_a,
+            amount=Decimal("4000.00"),
+            items_note="Lunch",
+            attendant=bursar_a,
+        )
+        CanteenOrder.objects.filter(pk=old_order.pk).update(created_at=ten_days_ago)
+        refund = CanteenRefund.objects.create(
+            order=old_order,
+            amount=Decimal("1000.00"),
+            reason="Overcharged",
+            refunded_by=bursar_a,
+        )
+        # Note: bursar_daily_report filters CanteenRefund by order__created_at__date
+        self.assertIsNotNone(refund.pk)
+
+        # Today order + online top-up + cash top-up for school_a
+        CanteenOrder.objects.create(
+            student=self.student_a,
+            amount=Decimal("2500.00"),
+            items_note="Rolex",
+            attendant=bursar_a,
+        )
+        WalletTopUp.objects.create(
+            student=self.student_a,
+            amount=Decimal("15000.00"),
+            platform_fee=Decimal("500.00"),
+            payer_phone="0772000111",
+            status="SUCCESSFUL",
+        )
+        BursarCashTopUp.objects.create(
+            student=self.student_a,
+            amount=Decimal("5000.00"),
+            receipt_note="Desk #1",
+            received_by=bursar_a,
+        )
+
+        # School B data should not leak into school_a scoped bursar report
+        WalletTopUp.objects.create(
+            student=self.student_b,
+            amount=Decimal("99000.00"),
+            platform_fee=Decimal("500.00"),
+            payer_phone="0772000222",
+            status="SUCCESSFUL",
+        )
+
+        # Net canteen sales = (4000 + 2500) - 1000 = 5500; Online = 15000; Cash = 5000; Platform = 500
+        self.client.login(username="range_bursar_a", password="StrongPassword123!")
+        res = self.client.get(
+            f"/report/daily/?from_date={old_date_str}&to_date={today_str}"
+        )
+        self.assertEqual(res.status_code, 200)
+        html = res.content.decode()
+        self.assertIn("Date-Range Term Reconciliation", html)
+        self.assertIn(f'value="{old_date_str}"', html)
+        self.assertIn(f'value="{today_str}"', html)
+        self.assertIn("UGX 5500", html)
+        self.assertIn("UGX 15000", html)
+        self.assertNotIn(self.school_b.name, html)
+
+        # CSV export for date range
+        csv_res = self.client.get(
+            f"/report/daily/?from_date={old_date_str}&to_date={today_str}&export=range_csv"
+        )
+        self.assertEqual(csv_res.status_code, 200)
+        self.assertIn("text/csv", csv_res["Content-Type"])
+        self.assertIn("canteenpay-reconciliation-", csv_res["Content-Disposition"])
+        csv_body = csv_res.content.decode()
+        self.assertIn(
+            "School,Online Top-Ups (UGX),Top-Up Count,Cash Top-Ups (UGX),Cash Count,Net Canteen Sales (UGX),Order Count,Refunds (UGX),Platform Revenue (UGX)",
+            csv_body,
+        )
+        self.assertIn(f"{self.school_a.name},15000,1,5000,1,5500,2,1000,500", csv_body)
+        self.assertNotIn(self.school_b.name, csv_body)

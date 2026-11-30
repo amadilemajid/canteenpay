@@ -16,6 +16,7 @@ from .kyc_service import make_stage2_token
 from .models import (
     AuditLog,
     BursarCashTopUp,
+    CanteenMenuItem,
     CanteenOrder,
     CanteenRefund,
     School,
@@ -84,11 +85,19 @@ class _SchoolScopedAdminMixin:
         return super().formfield_for_foreignkey(db_field, request, **kwargs)
 
 
+class CanteenMenuItemInline(admin.TabularInline):
+    """Inline editor for a school's canteen menu items in School admin."""
+    model = CanteenMenuItem
+    extra = 1
+    fields = ("name", "default_price", "sort_order", "is_active")
+
+
 @admin.register(School)
 class SchoolAdmin(_SchoolScopedAdminMixin, admin.ModelAdmin):
     school_filter_field = "pk"
     list_display = ("name", "code_prefix", "daily_spend_limit", "created_at")
     search_fields = ("name", "code_prefix")
+    inlines = [CanteenMenuItemInline]
 
     def get_readonly_fields(self, request, obj=None):
         readonly = list(super().get_readonly_fields(request, obj=obj))
@@ -98,6 +107,14 @@ class SchoolAdmin(_SchoolScopedAdminMixin, admin.ModelAdmin):
             if obj is not None and "code_prefix" not in readonly:
                 readonly.append("code_prefix")
         return tuple(readonly)
+
+
+@admin.register(CanteenMenuItem)
+class CanteenMenuItemAdmin(_SchoolScopedAdminMixin, admin.ModelAdmin):
+    list_display = ("name", "school", "default_price", "sort_order", "is_active")
+    list_filter = ("school", "is_active")
+    search_fields = ("name", "school__name")
+    ordering = ("school", "sort_order", "name")
 
 
 @admin.register(Student)

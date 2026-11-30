@@ -1,0 +1,190 @@
+{% extends "wallet/base_staff.html" %}
+{% block title %}Audit Log · CanteenPay{% endblock %}
+{% block nav_audit %}active{% endblock %}
+
+{% block content %}
+<style>
+  .page-header { margin-bottom: 20px; }
+  .page-header h2 { margin: 0 0 4px; color: var(--accent); }
+  .page-header p  { margin: 0; color: var(--muted); font-size: 0.88rem; }
+
+  .filter-card {
+    background: var(--card); border-radius: 10px; padding: 16px 20px 20px;
+    box-shadow: var(--card-shadow); margin-bottom: 20px;
+  }
+  .filter-row {
+    display: flex; flex-wrap: wrap; gap: 10px; align-items: flex-end; margin-top: 10px;
+  }
+  .filter-row label { font-size: 0.82rem; color: var(--label); display: block; margin-bottom: 4px; }
+  .filter-row input, .filter-row select {
+    background: var(--input-bg); color: var(--input-txt);
+    border: 1px solid var(--input-brd); border-radius: 6px;
+    padding: 7px 10px; font-size: 0.9rem; min-width: 140px;
+  }
+  .filter-row button {
+    padding: 8px 18px; background: var(--accent); color: #fff;
+    border: none; border-radius: 6px; font-weight: 700;
+    cursor: pointer; font-size: 0.9rem;
+  }
+  .filter-row button:hover { background: #059669; }
+  .btn-csv {
+    padding: 8px 14px; background: var(--btn-sec-bg); color: var(--btn-sec-txt);
+    border: 1px solid var(--btn-sec-brd); border-radius: 6px; font-size: 0.85rem;
+    font-weight: 600; text-decoration: none; display: inline-block;
+  }
+  .btn-csv:hover { background: var(--btn-sec-hover); }
+
+  .result-info { font-size: 0.84rem; color: var(--muted); margin-bottom: 10px; }
+
+  .audit-table-wrap { overflow-x: auto; }
+  .audit-table {
+    width: 100%; border-collapse: collapse; font-size: 0.84rem;
+    background: var(--card); border-radius: 8px; overflow: hidden;
+    box-shadow: var(--card-shadow);
+  }
+  .audit-table thead th {
+    background: #0f172a; color: var(--label); padding: 10px 12px;
+    text-align: left; font-weight: 700; white-space: nowrap;
+  }
+  .audit-table tbody tr:nth-child(even) { background: rgba(255,255,255,0.03); }
+  .audit-table tbody td { padding: 9px 12px; vertical-align: top; color: var(--text); }
+  .audit-table tbody tr:hover { background: rgba(16,185,129,0.06); }
+
+  .badge {
+    display: inline-block; padding: 2px 7px; border-radius: 999px;
+    font-size: 0.72rem; font-weight: 700; letter-spacing: 0.03em;
+    background: rgba(16,185,129,0.15); color: #10b981;
+  }
+  .badge.red   { background: rgba(239,68,68,0.15); color: #f87171; }
+  .badge.amber { background: rgba(245,158,11,0.15); color: #fbbf24; }
+  .badge.blue  { background: rgba(59,130,246,0.15); color: #60a5fa; }
+
+  .details-cell { max-width: 280px; word-break: break-word; color: var(--muted); font-size: 0.8rem; }
+
+  .pagination { display: flex; gap: 6px; justify-content: center; margin-top: 20px; flex-wrap: wrap; }
+  .pagination a, .pagination span {
+    padding: 6px 12px; border-radius: 6px; font-size: 0.85rem; font-weight: 600;
+    background: var(--btn-sec-bg); color: var(--btn-sec-txt);
+    border: 1px solid var(--btn-sec-brd); text-decoration: none;
+  }
+  .pagination .current { background: var(--accent); color: #fff; border-color: var(--accent); }
+  .pagination a:hover { background: var(--btn-sec-hover); }
+
+  .empty-state { text-align: center; padding: 48px 20px; color: var(--muted); }
+  .empty-state .emoji { font-size: 2.5rem; }
+</style>
+
+<div class="page-header">
+  <h2>🔍 Audit Log</h2>
+  <p>Compliance &amp; security trail for {% if scoped_school %}{{ scoped_school.name }}{% else %}all schools{% endif %}</p>
+</div>
+
+<!-- Filter form -->
+<div class="filter-card">
+  <strong style="font-size:0.9rem;">Filter</strong>
+  <form method="get" action="">
+    <div class="filter-row">
+      <div>
+        <label for="from_date">From Date</label>
+        <input type="date" id="from_date" name="from_date" value="{{ from_date|date:'Y-m-d' }}">
+      </div>
+      <div>
+        <label for="to_date">To Date</label>
+        <input type="date" id="to_date" name="to_date" value="{{ to_date|date:'Y-m-d' }}">
+      </div>
+      <div>
+        <label for="action_filter">Action Type</label>
+        <select id="action_filter" name="action_filter">
+          <option value="">— All —</option>
+          {% for ac in action_choices %}
+            <option value="{{ ac }}" {% if ac == action_filter %}selected{% endif %}>{{ ac }}</option>
+          {% endfor %}
+        </select>
+      </div>
+      <div>
+        <label>&nbsp;</label>
+        <button type="submit">Search</button>
+      </div>
+      <div>
+        <label>&nbsp;</label>
+        <a class="btn-csv"
+           href="?from_date={{ from_date|date:'Y-m-d' }}&to_date={{ to_date|date:'Y-m-d' }}&action_filter={{ action_filter|urlencode }}&export=csv">
+          ⬇ Export CSV
+        </a>
+      </div>
+    </div>
+  </form>
+</div>
+
+<p class="result-info">
+  Showing <strong>{{ total_count }}</strong> entr{{ total_count|pluralize:"y,ies" }}
+  for {{ from_date|date:"d M Y" }}{% if from_date != to_date %} → {{ to_date|date:"d M Y" }}{% endif %}
+  {% if action_filter %}&nbsp;· action: <strong>{{ action_filter }}</strong>{% endif %}
+</p>
+
+{% if page_obj.object_list %}
+<div class="audit-table-wrap">
+  <table class="audit-table">
+    <thead>
+      <tr>
+        <th>Date / Time</th>
+        <th>Action</th>
+        <th>Actor</th>
+        {% if not scoped_school %}<th>School</th>{% endif %}
+        <th>Target Ref</th>
+        <th>Details</th>
+        <th>IP</th>
+      </tr>
+    </thead>
+    <tbody>
+      {% for entry in page_obj %}
+      <tr>
+        <td style="white-space:nowrap; color:var(--muted); font-size:0.78rem;">
+          {{ entry.created_at|date:"d M Y" }}<br>{{ entry.created_at|time:"H:i:s" }}
+        </td>
+        <td>
+          {% with a=entry.action %}
+          {% if "DELETE" in a or "DECLINE" in a or "LOCKOUT" in a %}
+            <span class="badge red">{{ a }}</span>
+          {% elif "CREATE" in a or "APPROVE" in a or "TOPUP" in a %}
+            <span class="badge">{{ a }}</span>
+          {% elif "UPDATE" in a or "SETTING" in a %}
+            <span class="badge blue">{{ a }}</span>
+          {% else %}
+            <span class="badge amber">{{ a }}</span>
+          {% endif %}
+          {% endwith %}
+        </td>
+        <td>{{ entry.actor.username|default:"—" }}</td>
+        {% if not scoped_school %}
+        <td style="white-space:nowrap; font-size:0.8rem;">{{ entry.school.name|default:"—" }}</td>
+        {% endif %}
+        <td style="font-family:monospace; font-size:0.8rem;">{{ entry.target_ref|default:"—" }}</td>
+        <td class="details-cell">{{ entry.details|default:"—" }}</td>
+        <td style="font-family:monospace; font-size:0.78rem; color:var(--muted);">{{ entry.ip_address|default:"—" }}</td>
+      </tr>
+      {% endfor %}
+    </tbody>
+  </table>
+</div>
+
+<!-- Pagination -->
+{% if page_obj.has_other_pages %}
+<div class="pagination">
+  {% if page_obj.has_previous %}
+    <a href="?from_date={{ from_date|date:'Y-m-d' }}&to_date={{ to_date|date:'Y-m-d' }}&action_filter={{ action_filter|urlencode }}&page={{ page_obj.previous_page_number }}">‹ Prev</a>
+  {% endif %}
+  <span class="current">Page {{ page_obj.number }} of {{ page_obj.paginator.num_pages }}</span>
+  {% if page_obj.has_next %}
+    <a href="?from_date={{ from_date|date:'Y-m-d' }}&to_date={{ to_date|date:'Y-m-d' }}&action_filter={{ action_filter|urlencode }}&page={{ page_obj.next_page_number }}">Next ›</a>
+  {% endif %}
+</div>
+{% endif %}
+
+{% else %}
+<div class="empty-state">
+  <div class="emoji">📋</div>
+  <p>No audit entries found for the selected date range{% if action_filter %} and action type{% endif %}.</p>
+</div>
+{% endif %}
+{% endblock %}

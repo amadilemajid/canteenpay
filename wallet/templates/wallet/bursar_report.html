@@ -98,6 +98,83 @@
         </tbody>
     </table>
 
+    <!-- ── Date-Range Term Reconciliation ──────────────────────────────── -->
+    <div class="cash-box no-print" style="margin-top:20px; border-color:#1e3a5f;">
+        <h3>📅 Date-Range Term Reconciliation</h3>
+        <p style="color:var(--muted); font-size:0.85rem; margin:0 0 12px;">
+            Aggregate all activity between two dates — useful for end-of-term reports.
+        </p>
+        <form method="get" class="cash-form" style="margin-bottom:12px;">
+            <div>
+                <label for="rangeFrom">From Date</label>
+                <input type="date" id="rangeFrom" name="from_date"
+                       value="{{ range_from|default:today|date:'Y-m-d' }}">
+            </div>
+            <div>
+                <label for="rangeTo">To Date</label>
+                <input type="date" id="rangeTo" name="to_date"
+                       value="{{ range_to|default:today|date:'Y-m-d' }}">
+            </div>
+            <div>
+                <label>&nbsp;</label>
+                <button type="submit" class="btn" style="width:100%; background:#2563eb; padding:10px;">
+                    Generate Range Report
+                </button>
+            </div>
+            {% if range_mode %}
+            <div>
+                <label>&nbsp;</label>
+                <a href="?from_date={{ range_from|date:'Y-m-d' }}&amp;to_date={{ range_to|date:'Y-m-d' }}&amp;export=range_csv"
+                   class="btn" style="display:block; text-align:center; background:#065f46; padding:10px; text-decoration:none;">
+                    ⬇ Export Range CSV
+                </a>
+            </div>
+            {% endif %}
+        </form>
+
+        {% if range_mode %}
+        <p style="font-size:0.85rem; color:var(--muted); margin-bottom:8px;">
+            Showing aggregated data: <strong>{{ range_from|date:"d M Y" }}</strong> → <strong>{{ range_to|date:"d M Y" }}</strong>
+        </p>
+        <div style="overflow-x:auto;">
+            <table style="margin-top:0;">
+                <thead>
+                    <tr>
+                        <th>School</th>
+                        <th>Online Top-Ups</th>
+                        <th>Cash Top-Ups</th>
+                        <th>Net Canteen Sales</th>
+                        <th>Orders</th>
+                        <th>Refunds</th>
+                        <th>Platform Revenue</th>
+                    </tr>
+                </thead>
+                <tbody>
+                    {% for row in range_data %}
+                    <tr>
+                        <td><strong>{{ row.school_name }}</strong></td>
+                        <td class="money">UGX {{ row.online_topups|floatformat:0 }}
+                            <span class="subnote">{{ row.online_topup_count }} txn</span></td>
+                        <td class="money" style="color:#0369a1;">UGX {{ row.cash_topups|floatformat:0 }}
+                            <span class="subnote">{{ row.cash_topup_count }} receipt</span></td>
+                        <td class="money" style="color:#059669;">UGX {{ row.canteen_sales|floatformat:0 }}
+                            <span class="subnote">{{ row.order_count }} sale{{ row.order_count|pluralize }}
+                            {% if row.refund_total > 0 %}(after UGX {{ row.refund_total|floatformat:0 }} refunded){% endif %}</span>
+                        </td>
+                        <td>{{ row.order_count }}</td>
+                        <td class="money" style="color:#ef4444;">UGX {{ row.refund_total|floatformat:0 }}</td>
+                        <td class="money" style="color:#2563eb;">UGX {{ row.platform_revenue|floatformat:0 }}</td>
+                    </tr>
+                    {% empty %}
+                    <tr><td colspan="7">No data for the selected range.</td></tr>
+                    {% endfor %}
+                </tbody>
+            </table>
+        </div>
+        {% endif %}
+    </div>
+    <!-- ── End Date-Range ─────────────────────────────────────────────── -->
+
     <div class="cash-box no-print">
         <h3>Bursar Cash-In Desk (Physical Cash Top-Up)</h3>
         <form method="post" class="cash-form" onsubmit="const amt=document.getElementById('cashAmount'); amt.value=amt.value.replace(/\D/g,''); const btn=this.querySelector('button[type=submit]'); if(btn.disabled) return false; btn.disabled=true; btn.innerText='Recording...';">

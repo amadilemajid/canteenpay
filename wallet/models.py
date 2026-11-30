@@ -432,6 +432,32 @@ class SchoolOnboardingRequest(models.Model):
         return f"{self.school_name} ({self.district}) - {self.status}"
 
 
+class CanteenMenuItem(models.Model):
+    """School-configurable canteen menu item shown on the POS page."""
+
+    school = models.ForeignKey(
+        School, on_delete=models.CASCADE, related_name="menu_items"
+    )
+    name = models.CharField(max_length=100)
+    default_price = models.DecimalField(
+        max_digits=8,
+        decimal_places=2,
+        null=True,
+        blank=True,
+        help_text="Suggested price in UGX (attendant can override at POS).",
+    )
+    is_active = models.BooleanField(default=True)
+    sort_order = models.PositiveSmallIntegerField(default=0)
+    created_at = models.DateTimeField(auto_now_add=True)
+
+    class Meta:
+        ordering = ["sort_order", "name"]
+
+    def __str__(self):
+        price = f" (UGX {int(self.default_price):,})" if self.default_price else ""
+        return f"{self.name}{price}"
+
+
 class AuditLog(models.Model):
     """Immutable compliance & security audit trail for KYC, refunds, cash-in, and controls."""
 

@@ -365,6 +365,11 @@
            title="School Settings & Staff">
             <span class="icon">⚙️</span> School Settings
         </a>
+        <a href="{% url 'audit_log_page' %}"
+           class="sidebar-link {% block nav_audit %}{% endblock %}"
+           title="Audit Log">
+            <span class="icon">🔍</span> Audit Log
+        </a>
         {% endif %}
 
         <hr class="sidebar-divider">

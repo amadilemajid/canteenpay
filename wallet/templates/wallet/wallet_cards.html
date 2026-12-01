@@ -126,7 +126,7 @@
     <section class="manage-panel">
         <details {% if not directory_students %}open{% endif %}>
             <summary style="cursor:pointer; font-weight:800; font-size:1rem; color:var(--accent);">➕ Register Single Student (Auto-generates Code &amp; 4-digit PIN Slip)</summary>
-            <form method="post">
+            <form method="post" id="createStudentForm" onsubmit="return validateCreateStudentForm(this)">
                 {% csrf_token %}
                 <input type="hidden" name="action" value="create_student">
                 <div class="create-grid">
@@ -150,7 +150,8 @@
                     </div>
                     <div>
                         <label for="new_parent_phone">Parent Phone (optional SMS)</label>
-                        <input id="new_parent_phone" name="parent_phone" placeholder="0772123456">
+                        <input id="new_parent_phone" name="parent_phone" placeholder="0772123456 or 0752123456">
+                        <div id="newPhoneBadge" style="display:none; margin-top:5px; padding:6px 8px; border-radius:6px; border:1px solid transparent; font-size:0.78rem; font-weight:700;"></div>
                     </div>
                     <div>
                         <label for="new_pin">Custom 4-digit PIN (blank = auto)</label>
@@ -213,13 +214,14 @@
                             </form>
                             <details class="edit-box">
                                 <summary>Edit</summary>
-                                <form method="post" class="edit-form">
+                                <form method="post" class="edit-form" onsubmit="return validateStudentPhoneForm(this)">
                                     {% csrf_token %}
                                     <input type="hidden" name="action" value="update_student">
                                     <input type="hidden" name="student_pk" value="{{ stu.pk }}">
                                     <input name="full_name" value="{{ stu.full_name }}" required placeholder="Full name">
                                     <input name="class_stream" value="{{ stu.class_stream }}" required placeholder="Class">
-                                    <input name="parent_phone" value="{{ stu.parent_phone }}" placeholder="Parent phone">
+                                    <input name="parent_phone" value="{{ stu.parent_phone }}" placeholder="Parent phone (077/078/075...)" class="edit-phone-input">
+                                    <div class="edit-phone-badge" style="display:none; padding:4px 7px; border-radius:5px; border:1px solid transparent; font-size:0.74rem; font-weight:700;"></div>
                                     <input name="daily_spend_limit" type="number" min="0" step="100" value="{% if stu.daily_spend_limit %}{{ stu.daily_spend_limit|floatformat:0 }}{% endif %}" placeholder="Daily cap (blank=default)">
                                     <label style="margin:2px 0; font-size:0.8rem;"><input type="checkbox" name="is_active" {% if stu.is_active %}checked{% endif %} style="width:auto;"> Active</label>
                                     <label style="margin:2px 0; font-size:0.8rem;"><input type="checkbox" name="parent_frozen" {% if stu.parent_frozen %}checked{% endif %} style="width:auto;"> Card Frozen</label>
@@ -261,4 +263,34 @@
     <p style="padding:16px;">No students to print.</p>
     {% endfor %}
 </div>
+{% endblock %}
+{% block extra_script %}
+<script>
+const refreshNewPhone = attachUgPhoneBadge(
+    document.getElementById("new_parent_phone"),
+    document.getElementById("newPhoneBadge")
+);
+document.querySelectorAll(".edit-form").forEach((form) => {
+    const inp = form.querySelector(".edit-phone-input");
+    const bdg = form.querySelector(".edit-phone-badge");
+    if (inp && bdg) attachUgPhoneBadge(inp, bdg);
+});
+function validateStudentPhoneForm(form) {
+    const phoneInp = form.querySelector("[name='parent_phone']");
+    if (!phoneInp) return true;
+    const raw = phoneInp.value.trim();
+    if (!raw) return true;
+    const res = inspectUgPhone(raw);
+    if (!res.ok) {
+        showToast(res.error, "err", 5000);
+        phoneInp.focus();
+        return false;
+    }
+    return true;
+}
+function validateCreateStudentForm(form) {
+    if (typeof refreshNewPhone === "function") refreshNewPhone();
+    return validateStudentPhoneForm(form);
+}
+</script>
 {% endblock %}

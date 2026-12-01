@@ -158,6 +158,7 @@ DEFAULT_FROM_EMAIL = os.environ.get(
 # Africa's Talking SMS Configuration
 AT_USERNAME = os.environ.get("AT_USERNAME", "sandbox")
 AT_API_KEY = os.environ.get("AT_API_KEY", "")
+AT_SENDER_ID = os.environ.get("AT_SENDER_ID", "")
 
 # Flutterwave Uganda Split-Payment Configuration
 FLW_BASE_URL = "https://api.flutterwave.com/v3"

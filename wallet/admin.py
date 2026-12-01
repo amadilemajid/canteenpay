@@ -12,7 +12,11 @@ from django.utils import timezone
 from django.utils.html import format_html
 
 from .import_service import build_pin_slip, import_students_csv, mint_pin
-from .kyc_service import make_stage2_token
+from .kyc_service import (
+    approve_onboarding_request,
+    decline_onboarding_request,
+    make_stage2_token,
+)
 from .models import (
     AuditLog,
     BursarCashTopUp,
@@ -447,53 +451,16 @@ class SchoolOnboardingRequestAdmin(admin.ModelAdmin):
 
     @admin.action(description="Approve KYC & Create School Record")
     def approve_and_create_school(self, request, queryset):
-        from django.conf import settings as django_settings
-
         created_schools = 0
         approved_count = 0
         last_stage2_url = ""
-        now = timezone.now()
         for req in queryset:
-            school = School.objects.filter(name__iexact=req.school_name).first()
-            if school is None:
-                school = School.objects.create(
-                    name=req.school_name,
-                    code_prefix=_allocate_school_prefix(req.school_name),
-                )
-                created_schools += 1
-            req.status = "APPROVED"
-            req.reviewed_by = request.user
-            req.reviewed_at = now
-            req.save(update_fields=["status", "reviewed_by", "reviewed_at"])
-            token = make_stage2_token(req.id)
-            stage2_path = f"/schools/onboarding/stage2/{token}/"
-            try:
-                stage2_url = request.build_absolute_uri(stage2_path)
-            except Exception:
-                stage2_url = stage2_path
-            last_stage2_url = stage2_url
-            if req.contact_email:
-                send_mail(
-                    subject=f"CanteenPay Uganda — {req.school_name} Approved (Complete Stage 2 Bank Setup)",
-                    message=(
-                        f"Hello {req.contact_name},\n\n"
-                        f"Your school onboarding request for {req.school_name} has been approved.\n"
-                        f"Assigned CanteenPay Code Prefix: {school.code_prefix}\n\n"
-                        f"Please complete Stage 2 KYC (settlement bank account & school licence upload) "
-                        f"within 14 days using this secure link:\n{stage2_url}\n\n"
-                        f"Thank you,\nCanteenPay Uganda Onboarding Team"
-                    ),
-                    from_email=getattr(django_settings, "DEFAULT_FROM_EMAIL", "noreply@canteenpay.ug"),
-                    recipient_list=[req.contact_email],
-                    fail_silently=True,
-                )
-            AuditLog.objects.create(
-                actor=request.user,
-                school=school,
-                action="KYC_APPROVED",
-                target_ref=str(req.id)[:8].upper(),
-                details=f"Approved onboarding for {req.school_name} (MoE {req.moe_reg_no}, NIN {req.contact_nid}).",
+            _, created, stage2_url = approve_onboarding_request(
+                req, request.user, request=request
             )
+            if created:
+                created_schools += 1
+            last_stage2_url = stage2_url
             approved_count += 1
         extra_msg = f" Stage 2 link: {last_stage2_url}" if approved_count == 1 and last_stage2_url else ""
         self.message_user(
@@ -504,19 +471,9 @@ class SchoolOnboardingRequestAdmin(admin.ModelAdmin):
 
     @admin.action(description="Decline selected onboarding requests")
     def mark_declined(self, request, queryset):
-        now = timezone.now()
         updated = 0
         for req in queryset:
-            req.status = "DECLINED"
-            req.reviewed_by = request.user
-            req.reviewed_at = now
-            req.save(update_fields=["status", "reviewed_by", "reviewed_at"])
-            AuditLog.objects.create(
-                actor=request.user,
-                action="KYC_DECLINED",
-                target_ref=str(req.id)[:8].upper(),
-                details=f"Declined onboarding for {req.school_name}.",
-            )
+            decline_onboarding_request(req, request.user)
             updated += 1
         self.message_user(
             request,

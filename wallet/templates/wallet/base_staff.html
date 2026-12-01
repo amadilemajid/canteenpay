@@ -359,6 +359,14 @@
             <span class="icon">📋</span> Noticeboard
         </a>
 
+        {% if request.user.is_superuser %}
+        <a href="{% url 'platform_onboarding_page' %}"
+           class="sidebar-link {% block nav_platform %}{% endblock %}"
+           title="Platform Onboarding & Schools">
+            <span class="icon">🏢</span> Platform Schools
+        </a>
+        {% endif %}
+
         {% if request.user.staff_profile.role == 'HEADTEACHER' or request.user.is_superuser %}
         <a href="{% url 'school_settings_page' %}"
            class="sidebar-link {% block nav_settings %}{% endblock %}"
@@ -452,6 +460,7 @@ function showToast(message, type = "info", durationMs = 4000) {
     }, durationMs);
 }
 </script>
+{% include "wallet/_ug_validators.html" %}
 {% block extra_script %}{% endblock %}
 </body>
 </html>

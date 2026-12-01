@@ -1,0 +1,115 @@
+<script>
+/* Shared Uganda Phone + Carrier Auto-Detection + Email Validators (mirrors backend rules) */
+(function () {
+    const UG_PHONE_RE = /^256(70|74|75|76|77|78|39)\d{7}$/;
+    const STRICT_EMAIL_RE = /^[A-Za-z0-9.!#$%&'*+/=?^_`{|}~-]+@[A-Za-z0-9-]+(?:\.[A-Za-z0-9-]+)*\.[A-Za-z]{2,63}$/;
+
+    window.inspectUgPhone = function (raw) {
+        const cleaned = String(raw || "").trim().replace(/[\s+\-()]/g, "");
+        if (!cleaned) {
+            return { ok: false, empty: true, normalized: "", network: "", error: "" };
+        }
+        if (!/^\d+$/.test(cleaned)) {
+            return {
+                ok: false, empty: false, normalized: "", network: "",
+                error: "Phone number must contain digits only (e.g. 0772123456).",
+            };
+        }
+        let normalized = "";
+        if (cleaned.startsWith("0")) {
+            if (cleaned.length < 10) {
+                return {
+                    ok: false, empty: false, normalized: "", network: "",
+                    error: "Phone number is too short — Uganda numbers have 10 digits (e.g. 0772123456).",
+                };
+            }
+            if (cleaned.length > 10) {
+                return {
+                    ok: false, empty: false, normalized: "", network: "",
+                    error: "Phone number is too long — Uganda numbers have 10 digits (e.g. 0772123456).",
+                };
+            }
+            normalized = "256" + cleaned.slice(1);
+        } else if (cleaned.startsWith("256")) {
+            if (cleaned.length !== 12) {
+                return {
+                    ok: false, empty: false, normalized: "", network: "",
+                    error: "Invalid international Uganda format — expected +256XXXXXXXXX (12 digits).",
+                };
+            }
+            normalized = cleaned;
+        } else {
+            return {
+                ok: false, empty: false, normalized: "", network: "",
+                error: "Enter a Uganda phone number starting with 07… or +256… (e.g. 0772123456).",
+            };
+        }
+
+        if (!UG_PHONE_RE.test(normalized)) {
+            return {
+                ok: false, empty: false, normalized: "", network: "",
+                error: "Unrecognised network — enter an MTN (077/078/076/039) or Airtel (070/074/075) Uganda number.",
+            };
+        }
+        if (new Set(normalized.slice(5).split("")).size === 1) {
+            return {
+                ok: false, empty: false, normalized: "", network: "",
+                error: "Enter a real active Uganda mobile number (repeated identical digits are not accepted).",
+            };
+        }
+
+        const pfx = normalized.slice(3, 5);
+        const network = (pfx === "77" || pfx === "78" || pfx === "76" || pfx === "39") ? "MTN Uganda" : "Airtel Uganda";
+        return { ok: true, empty: false, normalized, network, error: "" };
+    };
+
+    window.attachUgPhoneBadge = function (inputEl, badgeEl, onValidNetwork) {
+        if (!inputEl || !badgeEl) return function () { return { ok: true }; };
+        function refresh() {
+            const val = inputEl.value.trim();
+            if (!val) {
+                badgeEl.style.display = "none";
+                badgeEl.textContent = "";
+                inputEl.style.borderColor = "";
+                return { ok: true, empty: true };
+            }
+            const res = window.inspectUgPhone(val);
+            badgeEl.style.display = "block";
+            if (res.ok) {
+                const isMtn = res.network.startsWith("MTN");
+                badgeEl.style.color = isMtn ? "#92400e" : "#991b1b";
+                badgeEl.style.background = isMtn ? "#fef3c7" : "#fee2e2";
+                badgeEl.style.borderColor = isMtn ? "#f59e0b" : "#ef4444";
+                badgeEl.textContent = `${isMtn ? "🟡" : "🔴"} Detected: ${res.network} (${res.normalized})`;
+                inputEl.style.borderColor = "#10b981";
+                if (typeof onValidNetwork === "function") onValidNetwork(res);
+            } else {
+                badgeEl.style.color = "#dc2626";
+                badgeEl.style.background = "rgba(220,38,38,0.08)";
+                badgeEl.style.borderColor = "#f87171";
+                badgeEl.textContent = `✗ ${res.error}`;
+                inputEl.style.borderColor = "#ef4444";
+            }
+            return res;
+        }
+        inputEl.addEventListener("input", refresh);
+        inputEl.addEventListener("blur", refresh);
+        refresh();
+        return refresh;
+    };
+
+    window.validateProfessionalEmail = function (raw, required) {
+        const email = String(raw || "").trim().toLowerCase();
+        if (!email) {
+            return required ? "Official email address is required." : null;
+        }
+        if (email.length > 254 || email.includes("..") || email.startsWith(".") || email.endsWith(".")) {
+            return "Enter a valid email address (e.g. bursar@school.ac.ug).";
+        }
+        if (!STRICT_EMAIL_RE.test(email)) {
+            return "Enter a valid email address with domain and extension (e.g. bursar@school.ac.ug).";
+        }
+        return null;
+    };
+})();
+</script>

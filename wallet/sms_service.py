@@ -163,6 +163,13 @@ def send_low_balance_alert_sms(
     return _send_sms(parent_phone, message)
 
 
+def is_at_configured() -> bool:
+    """True whenever Africa's Talking credentials (sandbox or live) are configured."""
+    username = (getattr(settings, "AT_USERNAME", "") or "").strip()
+    api_key = (getattr(settings, "AT_API_KEY", "") or "").strip()
+    return bool(api_key and username)
+
+
 def is_live_sms_configured() -> bool:
     """True only when non-sandbox Africa's Talking credentials are configured."""
     username = (getattr(settings, "AT_USERNAME", "") or "").strip().lower()
@@ -185,15 +192,18 @@ def send_school_otp_sms(phone: str, otp_code: str):
 def _send_sms(parent_phone: str, message: str):
     if not is_valid_phone(parent_phone):
         return None
-    if not (getattr(settings, "AT_API_KEY", "") or "").strip():
+    api_key = (getattr(settings, "AT_API_KEY", "") or "").strip()
+    username = (getattr(settings, "AT_USERNAME", "") or "").strip() or "sandbox"
+    if not api_key:
         logger.warning("AT_API_KEY is not configured; skipping SMS delivery.")
         return None
 
     # Instantiate directly to avoid stale global state from africastalking.initialize()
-    sms = SMSService(settings.AT_USERNAME, settings.AT_API_KEY)
+    sms = SMSService(username, api_key)
+    sender_id = (getattr(settings, "AT_SENDER_ID", "") or "").strip() or None
 
     # Normalize phone to +256XXXXXXXXX
-    cleaned = parent_phone.strip().replace(" ", "")
+    cleaned = parent_phone.strip().replace(" ", "").replace("-", "")
     if cleaned.startswith("+"):
         formatted_phone = cleaned
     elif cleaned.startswith("256"):
@@ -204,7 +214,17 @@ def _send_sms(parent_phone: str, message: str):
         formatted_phone = f"+{cleaned}"
 
     try:
-        response = sms.send(message, [formatted_phone])
+        response = sms.send(message, [formatted_phone], sender_id=sender_id)
+        recipients = (
+            (response or {}).get("SMSMessageData", {}).get("Recipients") or []
+            if isinstance(response, dict)
+            else []
+        )
+        if recipients and not any(
+            r.get("statusCode") in {100, 101, 102} for r in recipients if isinstance(r, dict)
+        ):
+            logger.error("Africa's Talking rejected SMS to %s: %s", formatted_phone, response)
+            return None
         return response
     except Exception:
         logger.exception("SMS delivery failed for %s", formatted_phone)

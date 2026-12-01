@@ -1,0 +1,159 @@
+{% extends "wallet/base_staff.html" %}
+{% block title %}CanteenPay | Platform School Onboarding &amp; Subaccounts{% endblock %}
+{% block nav_platform %}active{% endblock %}
+{% block extra_style %}
+<style>
+  .wrap { max-width: 1080px; margin: 0 auto; padding: 20px 16px; }
+  .panel { background: var(--card); border-radius: 12px; padding: 18px 20px; box-shadow: var(--card-shadow); margin-bottom: 18px; }
+  .panel h2 { margin: 0 0 6px; font-size: 1.15rem; }
+  .sub { color: var(--muted); font-size: 0.86rem; margin: 0 0 14px; }
+  .tabs { display: flex; gap: 8px; flex-wrap: wrap; margin-bottom: 16px; }
+  .tab {
+    padding: 7px 14px; border-radius: 999px; font-size: 0.83rem; font-weight: 700;
+    text-decoration: none; background: var(--btn-sec-bg); color: var(--btn-sec-txt);
+    border: 1px solid var(--btn-sec-brd);
+  }
+  .tab.active { background: var(--accent); color: #fff; border-color: var(--accent); }
+  .alert { padding: 11px 14px; border-radius: 8px; margin-bottom: 14px; font-size: 0.88rem; font-weight: 600; word-break: break-word; }
+  .alert-ok { background: var(--alert-ok-bg); color: var(--alert-ok-txt); }
+  .alert-warn { background: #78350f; color: #fde68a; }
+  .alert-err { background: var(--alert-err-bg); color: var(--alert-err-txt); }
+  .req-card {
+    border: 1px solid var(--sidebar-brd); border-radius: 10px; padding: 14px 16px;
+    margin-bottom: 12px; background: rgba(255,255,255,0.02);
+  }
+  .req-top { display: flex; justify-content: space-between; align-items: flex-start; gap: 10px; flex-wrap: wrap; margin-bottom: 10px; }
+  .req-grid { display: grid; grid-template-columns: repeat(auto-fit, minmax(210px, 1fr)); gap: 8px; font-size: 0.85rem; margin-bottom: 12px; }
+  .req-grid div strong { color: var(--muted); font-size: 0.75rem; display: block; text-transform: uppercase; }
+  .badge { display: inline-block; padding: 3px 9px; border-radius: 999px; font-size: 0.74rem; font-weight: 800; }
+  .b-PENDING { background: #fef3c7; color: #92400e; }
+  .b-APPROVED { background: #d1fae5; color: #065f46; }
+  .b-DECLINED { background: #fee2e2; color: #991b1b; }
+  .b-CONTACTED { background: #dbeafe; color: #1e40af; }
+  .actions-row { display: flex; gap: 8px; flex-wrap: wrap; align-items: center; padding-top: 10px; border-top: 1px dashed var(--sidebar-brd); }
+  .btn-ok { padding: 8px 14px; border: none; border-radius: 7px; background: #059669; color: #fff; font-weight: 700; cursor: pointer; font-size: 0.84rem; }
+  .btn-danger { padding: 8px 14px; border: 1px solid #ef4444; border-radius: 7px; background: transparent; color: #f87171; font-weight: 700; cursor: pointer; font-size: 0.84rem; }
+  .btn-sec { padding: 6px 12px; border: 1px solid var(--btn-sec-brd); border-radius: 6px; background: var(--btn-sec-bg); color: var(--btn-sec-txt); font-weight: 700; cursor: pointer; font-size: 0.82rem; text-decoration: none; }
+  table { width: 100%; border-collapse: collapse; margin-top: 8px; }
+  th, td { padding: 10px 8px; border-bottom: 1px solid var(--sidebar-brd); text-align: left; font-size: 0.85rem; }
+  th { color: var(--muted); font-size: 0.75rem; text-transform: uppercase; }
+  .stage2-box { font-size: 0.82rem; padding: 8px 10px; border-radius: 6px; background: rgba(16,185,129,0.1); margin-bottom: 10px; word-break: break-all; }
+</style>
+{% endblock %}
+{% block content %}
+<div class="wrap">
+  {% if messages %}
+    {% for m in messages %}
+      <div class="alert {% if 'error' in m.tags %}alert-err{% elif 'warning' in m.tags %}alert-warn{% else %}alert-ok{% endif %}">{{ m }}</div>
+    {% endfor %}
+  {% endif %}
+
+  <section class="panel">
+    <h2>🏢 Platform School Onboarding Review</h2>
+    <p class="sub">Review KYC Stage 1 applications, approve schools, inspect Stage 2 bank/licence submissions, and configure Flutterwave split subaccounts — without needing Django Admin.</p>
+
+    <div class="tabs">
+      <a class="tab {% if status_filter == 'PENDING' %}active{% endif %}" href="?status=PENDING">Pending ({{ counts.PENDING }})</a>
+      <a class="tab {% if status_filter == 'APPROVED' %}active{% endif %}" href="?status=APPROVED">Approved ({{ counts.APPROVED }})</a>
+      <a class="tab {% if status_filter == 'DECLINED' %}active{% endif %}" href="?status=DECLINED">Declined ({{ counts.DECLINED }})</a>
+      <a class="tab {% if status_filter == 'ALL' %}active{% endif %}" href="?status=ALL">All ({{ counts.ALL }})</a>
+    </div>
+
+    {% for row in onboarding_rows %}
+      {% with req=row.req %}
+      <div class="req-card">
+        <div class="req-top">
+          <div>
+            <strong style="font-size:1.05rem;">{{ req.school_name }}</strong>
+            <span style="color:var(--muted); font-size:0.84rem;"> · {{ req.get_school_type_display }} · {{ req.district }}</span>
+          </div>
+          <span class="badge b-{{ req.status }}">{{ req.get_status_display }}</span>
+        </div>
+
+        <div class="req-grid">
+          <div><strong>MoES / EMIS No.</strong>{{ req.moe_reg_no }}</div>
+          <div><strong>Officer &amp; Role</strong>{{ req.contact_name }} ({{ req.contact_role }})</div>
+          <div><strong>Uganda NIN</strong><code>{{ req.contact_nid|default:"—" }}</code> · {{ req.nin_verification_status }}</div>
+          <div><strong>Verified Phone</strong>{{ req.contact_phone }} {% if req.phone_verified %}✅ OTP Verified{% endif %}</div>
+          <div><strong>Official Email</strong>{{ req.contact_email|default:"—" }}</div>
+          <div><strong>Submitted</strong>{{ req.created_at|date:"d M Y, H:i" }}</div>
+        </div>
+
+        {% if req.stage2_completed_at %}
+        <div class="stage2-box">
+          <strong>✅ Stage 2 Bank &amp; Licence Completed ({{ req.stage2_completed_at|date:"d M Y" }}):</strong>
+          Bank: {{ req.bank_name }} ({{ req.bank_branch|default:"Main" }}) · Acc: {{ req.bank_account_name }} / <code>{{ req.bank_account_number }}</code>
+          {% if req.momo_merchant_code %} · MoMo: <code>{{ req.momo_merchant_code }}</code>{% endif %}
+          {% if req.licence_doc %} · <a href="{{ req.licence_doc.url }}" target="_blank" style="color:var(--accent);">View Licence Doc</a>{% endif %}
+          {% if req.bank_proof_doc %} · <a href="{{ req.bank_proof_doc.url }}" target="_blank" style="color:var(--accent);">View Bank Proof</a>{% endif %}
+        </div>
+        {% elif row.stage2_url %}
+        <div class="stage2-box">
+          <strong>🔗 Stage 2 KYC Setup Link (14-day signed):</strong>
+          <a href="{{ row.stage2_url }}" target="_blank" style="color:var(--accent);">{{ row.stage2_url }}</a>
+        </div>
+        {% endif %}
+
+        <div class="actions-row">
+          {% if req.status != 'APPROVED' %}
+          <form method="post" style="display:flex; gap:8px; flex-wrap:wrap; align-items:center; margin:0; flex:1;">
+            {% csrf_token %}
+            <input type="hidden" name="req_id" value="{{ req.pk }}">
+            <input type="hidden" name="status_filter" value="{{ status_filter }}">
+            <input name="review_notes" value="{{ req.review_notes }}" placeholder="Optional review / KYC notes..." style="flex:1; min-width:180px; padding:7px 10px; font-size:0.84rem;">
+            <button type="submit" name="action" value="approve_request" class="btn-ok">✅ Approve &amp; Create School</button>
+            {% if req.status != 'DECLINED' %}
+            <button type="submit" name="action" value="decline_request" class="btn-danger">Decline</button>
+            {% endif %}
+          </form>
+          {% else %}
+            <span style="font-size:0.82rem; color:var(--muted);">Reviewed {% if req.reviewed_by %}by {{ req.reviewed_by.username }}{% endif %}{% if req.reviewed_at %} on {{ req.reviewed_at|date:"d M Y" }}{% endif %}</span>
+          {% endif %}
+        </div>
+      </div>
+      {% endwith %}
+    {% empty %}
+      <p class="sub">No onboarding applications in the <strong>{{ status_filter }}</strong> queue.</p>
+    {% endfor %}
+  </section>
+
+  <section class="panel" style="overflow-x:auto;">
+    <h2>🏫 Active Platform Schools &amp; Flutterwave Split Subaccounts ({{ schools|length }})</h2>
+    <p class="sub">Paste each school's Flutterwave Subaccount ID (<code>RS_...</code>) so parent Mobile Money top-ups settle straight to the school's bank account.</p>
+    <table>
+      <thead>
+        <tr>
+          <th>School</th>
+          <th>Prefix</th>
+          <th>Students</th>
+          <th>Flutterwave Subaccount ID &amp; Bank Details</th>
+          <th>Portal</th>
+        </tr>
+      </thead>
+      <tbody>
+      {% for sc in schools %}
+        <tr>
+          <td><strong>{{ sc.name }}</strong></td>
+          <td><code>{{ sc.code_prefix }}</code></td>
+          <td>{{ sc.student_count }}</td>
+          <td>
+            <form method="post" style="display:flex; gap:6px; flex-wrap:wrap; align-items:center; margin:0;">
+              {% csrf_token %}
+              <input type="hidden" name="action" value="update_subaccount">
+              <input type="hidden" name="status_filter" value="{{ status_filter }}">
+              <input type="hidden" name="school_id" value="{{ sc.pk }}">
+              <input name="subaccount_id" value="{{ sc.subaccount_id }}" placeholder="RS_xxxxxxxx" style="width:155px; padding:6px 8px; font-size:0.82rem;">
+              <input name="settlement_account_details" value="{{ sc.settlement_account_details }}" placeholder="Bank Name & Account No" style="width:210px; padding:6px 8px; font-size:0.82rem;">
+              <button type="submit" class="btn-sec">Save</button>
+            </form>
+          </td>
+          <td><a class="btn-sec" href="/school/settings/?school={{ sc.pk }}">⚙️ Settings</a></td>
+        </tr>
+      {% empty %}
+        <tr><td colspan="5">No schools created yet.</td></tr>
+      {% endfor %}
+      </tbody>
+    </table>
+  </section>
+</div>
+{% endblock %}

@@ -20,6 +20,8 @@ from django.contrib.auth.decorators import login_required
 from django.contrib.auth.hashers import check_password, make_password
 from django.core.cache import cache
 from django.core.exceptions import ValidationError
+from django.core.paginator import Paginator
+from django.core.validators import validate_email
 from django.db import IntegrityError, connection, transaction
 from django.db.models import Count, Q, Sum
 from django.http import HttpResponse, JsonResponse
@@ -37,8 +39,13 @@ from .aggregator_service import (
     verify_and_credit_flw_topup,
 )
 from .import_service import build_pin_slip, format_4digit_pin, import_students_csv, mint_pin
-from .kyc_service import normalize_nin, read_stage2_token, verify_uganda_nin
-from django.core.paginator import Paginator
+from .kyc_service import (
+    approve_onboarding_request,
+    decline_onboarding_request,
+    normalize_nin,
+    read_stage2_token,
+    verify_uganda_nin,
+)
 from .models import (
     AuditLog,
     BursarCashTopUp,
@@ -52,6 +59,7 @@ from .models import (
     WalletTopUp,
 )
 from .sms_service import (
+    is_at_configured,
     is_live_sms_configured,
     is_valid_phone,
     send_canteen_purchase_sms,
@@ -158,8 +166,20 @@ def normalize_ug_phone(phone: str) -> str:
     return cleaned
 
 
-# Valid Uganda MNO prefixes (after leading 0 → 256):  MTN 077/078/076/039, Airtel 070/074/075
+# Valid Uganda MNO prefixes (after leading 0 → 256): MTN 077/078/076/039, Airtel 070/074/075
 _UG_VALID_PREFIX_RE = re.compile(r"^256(70|74|75|76|77|78|39)\d{7}$")
+_STRICT_EMAIL_RE = re.compile(r"^[A-Za-z0-9.!#$%&'*+/=?^_`{|}~-]+@[A-Za-z0-9-]+(?:\.[A-Za-z0-9-]+)*\.[A-Za-z]{2,63}$")
+
+
+def detect_ug_network(normalized_phone: str) -> str:
+    """Returns 'MTN' or 'Airtel' for a normalized 256XXXXXXXXX Uganda number."""
+    if len(normalized_phone) == 12 and normalized_phone.startswith("256"):
+        prefix = normalized_phone[3:5]
+        if prefix in {"77", "78", "76", "39"}:
+            return "MTN"
+        if prefix in {"70", "74", "75"}:
+            return "Airtel"
+    return ""
 
 
 def _validate_ug_phone(raw_phone: str) -> tuple:
@@ -167,7 +187,11 @@ def _validate_ug_phone(raw_phone: str) -> tuple:
     Returns (normalized_number, None) on success or (None, error_message) on failure.
     Accepts: 07XXXXXXXX (10 digits), 256XXXXXXXXX (12 digits), +256XXXXXXXXX (13 chars).
     """
-    cleaned = raw_phone.strip().replace("+", "").replace(" ", "").replace("-", "")
+    cleaned = re.sub(r"[\s+\-()]", "", (raw_phone or "").strip())
+    if not cleaned:
+        return None, "Enter a Uganda phone number (e.g. 0772123456 or +256772123456)."
+    if not cleaned.isdigit():
+        return None, "Phone number must contain digits only (e.g. 0772123456)."
 
     if cleaned.startswith("0"):
         if len(cleaned) < 10:
@@ -177,16 +201,36 @@ def _validate_ug_phone(raw_phone: str) -> tuple:
         normalized = "256" + cleaned[1:]
     elif cleaned.startswith("256"):
         if len(cleaned) != 12:
-            return None, "Invalid Uganda international format — expected 256XXXXXXXXX (12 digits)."
+            return None, "Invalid Uganda international format — expected +256XXXXXXXXX (12 digits)."
         normalized = cleaned
     else:
-        return None, "Enter a Uganda phone number starting with 07… or 256… (e.g. 0772123456)."
+        return None, "Enter a Uganda phone number starting with 07… or +256… (e.g. 0772123456)."
 
     if not _UG_VALID_PREFIX_RE.match(normalized):
         return None, (
-            "Unrecognised network — enter an MTN (077/078/076) or Airtel (070/074/075) Uganda number."
+            "Unrecognised network — enter an MTN (077/078/076/039) or Airtel (070/074/075) Uganda number."
         )
+    if len(set(normalized[5:])) == 1:
+        return None, "Enter a real active Uganda mobile number (repeated identical digits are not accepted)."
     return normalized, None
+
+
+def _validate_professional_email(raw_email: str, *, required: bool = False) -> tuple[str, str | None]:
+    """Validates email syntax including real domain + TLD and rejects consecutive dots."""
+    email = (raw_email or "").strip().lower()
+    if not email:
+        if required:
+            return "", "Official email address is required."
+        return "", None
+    if len(email) > 254 or ".." in email or email.startswith(".") or email.endswith("."):
+        return email, "Enter a valid email address (e.g. bursar@school.ac.ug)."
+    if not _STRICT_EMAIL_RE.fullmatch(email):
+        return email, "Enter a valid email address with a domain suffix (e.g. name@school.ac.ug)."
+    try:
+        validate_email(email)
+    except ValidationError:
+        return email, "Enter a valid email address (e.g. bursar@school.ac.ug)."
+    return email, None
 
 
 def _parse_json_body(request):
@@ -1032,7 +1076,13 @@ def _handle_manage_students_post(request, scoped_school):
         student.set_pin(pin)
         student.save()
         if is_valid_phone(normalized_phone):
-            send_welcome_pin_sms(normalized_phone, student.full_name, student.student_reg_no, pin)
+            send_welcome_pin_sms(
+                parent_phone=normalized_phone,
+                student_name=student.full_name,
+                class_stream=student.class_stream,
+                code=student.student_reg_no,
+                pin=pin,
+            )
         _log_audit(
             request,
             "STUDENT_CREATED",
@@ -1071,7 +1121,13 @@ def _handle_manage_students_post(request, scoped_school):
         student.pin_locked_until = None
         student.save(update_fields=["pin_hash", "failed_pin_attempts", "pin_locked_until"])
         if is_valid_phone(student.parent_phone):
-            send_welcome_pin_sms(student.parent_phone, student.full_name, student.student_reg_no, new_pin)
+            send_welcome_pin_sms(
+                parent_phone=student.parent_phone,
+                student_name=student.full_name,
+                class_stream=student.class_stream,
+                code=student.student_reg_no,
+                pin=new_pin,
+            )
         _log_audit(
             request,
             "STUDENT_PIN_RESET",
@@ -1544,6 +1600,7 @@ def send_school_registration_otp(request):
         timeout=SCHOOL_OTP_TTL_SECONDS,
     )
     delivery = send_school_otp_sms(normalized_phone, otp_code)
+    network = detect_ug_network(normalized_phone)
 
     if is_live_sms_configured():
         if not delivery:
@@ -1557,7 +1614,33 @@ def send_school_registration_otp(request):
             {
                 "status": "OTP_SENT",
                 "mode": "LIVE",
-                "message": f"6-digit verification code sent via SMS to {raw_phone}. Valid for 10 minutes.",
+                "network": network,
+                "message": f"6-digit verification code sent via SMS ({network}) to {raw_phone}. Valid for 10 minutes.",
+            },
+            status=200,
+        )
+
+    if is_at_configured():
+        if getattr(settings, "LIVE_PAYMENTS_ENABLED", False):
+            cache.delete(otp_key)
+            cache.delete(cooldown_key)
+            return JsonResponse(
+                {"error": "Live SMS username (non-sandbox AT_USERNAME) is required when live payments are enabled."},
+                status=503,
+            )
+        if not delivery:
+            cache.delete(otp_key)
+            cache.delete(cooldown_key)
+            return JsonResponse(
+                {"error": "Africa's Talking Sandbox could not send the verification SMS. Verify AT_API_KEY and AT Sandbox Simulator."},
+                status=502,
+            )
+        return JsonResponse(
+            {
+                "status": "OTP_SENT",
+                "mode": "AT_SANDBOX",
+                "network": network,
+                "message": f"6-digit verification code dispatched via Africa's Talking Sandbox ({network}) to {raw_phone}. Check your Africa's Talking Simulator.",
             },
             status=200,
         )
@@ -1574,8 +1657,9 @@ def send_school_registration_otp(request):
         {
             "status": "OTP_SENT",
             "mode": "SANDBOX",
+            "network": network,
             "sandbox_otp": otp_code,
-            "message": f"Sandbox Mode (live Africa's Talking SMS not configured yet): enter verification code {otp_code} below.",
+            "message": f"Local Dev Mode (AT_API_KEY not set): enter verification code {otp_code} below.",
         },
         status=200,
     )
@@ -1635,6 +1719,10 @@ def school_register_page(request):
             "notes": (request.POST.get("notes") or "").strip()[:1000],
         }
         normalized_phone, phone_err = _validate_ug_phone(form_data["contact_phone"])
+        normalized_email, email_err = _validate_professional_email(
+            form_data["contact_email"], required=False
+        )
+        form_data["contact_email"] = normalized_email
         if not form_data["school_name"] or not form_data["district"]:
             initial_step = 1
             form_error = "Step 1: Please enter the school name and district."
@@ -1655,6 +1743,9 @@ def school_register_page(request):
             elif phone_err:
                 initial_step = 3
                 form_error = f"Step 3: {phone_err}"
+            elif email_err:
+                initial_step = 3
+                form_error = f"Step 3: {email_err}"
             elif not consent_accepted:
                 initial_step = 3
                 form_error = "Step 3: Please accept the CanteenPay Uganda Terms, PDPA Privacy Notice & KYC verification consent."
@@ -2520,13 +2611,17 @@ def school_settings_page(request):
             username = (request.POST.get("username") or "").strip()
             first_name = (request.POST.get("first_name") or "").strip()[:80]
             last_name = (request.POST.get("last_name") or "").strip()[:80]
-            email = (request.POST.get("email") or "").strip()
+            email, email_err = _validate_professional_email(
+                request.POST.get("email") or "", required=False
+            )
             role = (request.POST.get("role") or "CANTEEN").strip().upper()
             password = request.POST.get("password") or ""
             valid_roles = {choice[0] for choice in StaffProfile.ROLE_CHOICES}
 
             if not username or len(username) < 3:
                 messages.error(request, "Username must be at least 3 characters.")
+            elif email_err:
+                messages.error(request, email_err)
             elif role not in valid_roles:
                 messages.error(request, "Select a valid staff role.")
             elif len(password) < 8:
@@ -2784,5 +2879,106 @@ def audit_log_page(request):
             "action_filter": action_filter,
             "action_choices": action_choices,
             "total_count": qs.count(),
+        },
+    )
+
+
+# ─── In-App Platform Operations: School KYC Onboarding & Subaccounts ─────────
+
+@staff_member_required(login_url="/staff/login/")
+def platform_onboarding_page(request):
+    """Branded in-app superuser portal replacing Django Admin for KYC approvals & school subaccounts."""
+    if not request.user.is_superuser:
+        return HttpResponse("Forbidden: platform superuser access required.", status=403)
+
+    status_filter = (request.GET.get("status") or "PENDING").strip().upper()
+    if status_filter not in {"PENDING", "APPROVED", "DECLINED", "CONTACTED", "ALL"}:
+        status_filter = "PENDING"
+
+    if request.method == "POST":
+        action = (request.POST.get("action") or "").strip()
+        req_id = (request.POST.get("req_id") or "").strip()
+        redirect_status = (request.POST.get("status_filter") or status_filter).strip().upper()
+
+        if action == "approve_request":
+            req_obj = SchoolOnboardingRequest.objects.filter(pk=req_id).first()
+            if req_obj is None:
+                messages.error(request, "Onboarding request not found.")
+            else:
+                notes = (request.POST.get("review_notes") or "").strip()[:1000]
+                school, created, stage2_url = approve_onboarding_request(
+                    req_obj, request.user, request=request, review_notes=notes
+                )
+                verb = "created" if created else "linked"
+                messages.success(
+                    request,
+                    f"Approved {req_obj.school_name} ({verb} school prefix {school.code_prefix}). Stage 2 KYC link: {stage2_url}",
+                )
+            return redirect(f"/platform/onboarding/?status={redirect_status}")
+
+        if action == "decline_request":
+            req_obj = SchoolOnboardingRequest.objects.filter(pk=req_id).first()
+            if req_obj is None:
+                messages.error(request, "Onboarding request not found.")
+            else:
+                notes = (request.POST.get("review_notes") or "").strip()[:1000]
+                decline_onboarding_request(req_obj, request.user, review_notes=notes)
+                messages.warning(request, f"Declined onboarding request for {req_obj.school_name}.")
+            return redirect(f"/platform/onboarding/?status={redirect_status}")
+
+        if action == "update_subaccount":
+            school_id = (request.POST.get("school_id") or "").strip()
+            school = School.objects.filter(pk=school_id).first()
+            if school is None:
+                messages.error(request, "School record not found.")
+            else:
+                subaccount_id = (request.POST.get("subaccount_id") or "").strip()[:100]
+                settlement = (request.POST.get("settlement_account_details") or "").strip()[:200]
+                school.subaccount_id = subaccount_id
+                school.settlement_account_details = settlement
+                school.save(update_fields=["subaccount_id", "settlement_account_details"])
+                _log_audit(
+                    request,
+                    "SCHOOL_SUBACCOUNT_UPDATED",
+                    school=school,
+                    target_ref=school.code_prefix,
+                    details=f"Updated subaccount_id='{subaccount_id or '(blank)'}' for {school.name}.",
+                )
+                messages.success(request, f"Saved Flutterwave subaccount settings for {school.name}.")
+            return redirect(f"/platform/onboarding/?status={redirect_status}")
+
+        messages.error(request, "Unknown platform action.")
+        return redirect(f"/platform/onboarding/?status={redirect_status}")
+
+    req_qs = SchoolOnboardingRequest.objects.select_related("reviewed_by").order_by("-created_at")
+    if status_filter != "ALL":
+        req_qs = req_qs.filter(status=status_filter)
+
+    onboarding_rows = []
+    for req_obj in req_qs[:100]:
+        stage2_url = ""
+        if req_obj.status == "APPROVED":
+            from .kyc_service import make_stage2_token
+
+            token = make_stage2_token(req_obj.id)
+            stage2_url = request.build_absolute_uri(f"/schools/onboarding/stage2/{token}/")
+        onboarding_rows.append({"req": req_obj, "stage2_url": stage2_url})
+
+    schools = School.objects.annotate(student_count=Count("students")).order_by("name")
+    counts = {
+        "PENDING": SchoolOnboardingRequest.objects.filter(status="PENDING").count(),
+        "APPROVED": SchoolOnboardingRequest.objects.filter(status="APPROVED").count(),
+        "DECLINED": SchoolOnboardingRequest.objects.filter(status="DECLINED").count(),
+        "ALL": SchoolOnboardingRequest.objects.count(),
+    }
+
+    return render(
+        request,
+        "wallet/platform_onboarding.html",
+        {
+            "status_filter": status_filter,
+            "onboarding_rows": onboarding_rows,
+            "schools": schools,
+            "counts": counts,
         },
     )

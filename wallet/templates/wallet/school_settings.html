@@ -114,7 +114,8 @@
                 </div>
 
                 <label for="email">Staff Email (for password resets)</label>
-                <input id="email" name="email" type="email" placeholder="staff@school.ug">
+                <input id="email" name="email" type="email" placeholder="staff@school.ug" oninput="checkStaffEmail(this)" onblur="checkStaffEmail(this)">
+                <div id="staffEmailErr" style="display:none; font-size:0.78rem; color:#f87171; font-weight:700; margin-top:4px;"></div>
 
                 <label for="password">Temporary Password (min 8 chars) *</label>
                 <input id="password" name="password" type="password" minlength="8" required placeholder="At least 8 characters">
@@ -219,6 +220,7 @@
                     <tr>
                         <th>Username</th>
                         <th>Name</th>
+                        <th>Email</th>
                         <th>Role</th>
                         <th>Status</th>
                         <th>Update Access</th>
@@ -229,6 +231,7 @@
                     <tr>
                         <td><strong>{{ prof.user.username }}</strong></td>
                         <td>{{ prof.user.get_full_name|default:"—" }}</td>
+                        <td style="font-size:0.82rem; color:var(--muted);">{{ prof.user.email|default:"—" }}</td>
                         <td>{{ prof.get_role_display }}</td>
                         <td>
                             {% if prof.user.is_active %}
@@ -267,4 +270,28 @@
         <div class="panel"><p>No schools found yet.</p></div>
     {% endif %}
 </div>
+{% endblock %}
+{% block extra_script %}
+<script>
+function checkStaffEmail(input) {
+    const errEl = document.getElementById("staffEmailErr");
+    if (!input || !errEl || typeof validateProfessionalEmail !== "function") return true;
+    const val = input.value.trim();
+    if (!val) {
+        errEl.style.display = "none";
+        input.style.borderColor = "";
+        return true;
+    }
+    const err = validateProfessionalEmail(val, false);
+    if (err) {
+        errEl.style.display = "block";
+        errEl.textContent = `✗ ${err}`;
+        input.style.borderColor = "#ef4444";
+        return false;
+    }
+    errEl.style.display = "none";
+    input.style.borderColor = "#10b981";
+    return true;
+}
+</script>
 {% endblock %}

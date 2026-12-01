@@ -2527,3 +2527,311 @@ class NextGenFintechEnhancementTests(TestCase):
         )
         self.assertIn(f"{self.school_a.name},15000,1,5000,1,5500,2,1000,500", csv_body)
         self.assertNotIn(self.school_b.name, csv_body)
+
+
+class RealWorldValidationAndPlatformPortalTests(TestCase):
+    """Covers real-world phone/email validation, SMS modes/sender ID, PIN slip fixes, password reset UI, and /platform/onboarding/."""
+
+    def setUp(self):
+        cache.clear()
+        self.school = School.objects.create(
+            name="Mengo Pilot SS",
+            code_prefix="MPS",
+            daily_spend_limit=Decimal("20000.00"),
+            subaccount_id="RS_MPS_001",
+        )
+        self.head = User.objects.create_user(
+            username="pilot_head",
+            email="head@mengo.ac.ug",
+            password="StrongPassword123!",
+            is_staff=True,
+        )
+        from wallet.models import StaffProfile
+
+        StaffProfile.objects.create(user=self.head, school=self.school, role="HEADTEACHER")
+        self.superuser = User.objects.create_superuser(
+            username="platform_admin",
+            email="ops@canteenpay.ug",
+            password="StrongPassword123!",
+        )
+
+    @patch("wallet.views.send_welcome_pin_sms")
+    def test_create_single_student_and_repeated_reset_pin_succeed_without_500(self, mock_sms):
+        self.client.login(username="pilot_head", password="StrongPassword123!")
+
+        # 1. Invalid repeated-digit phone is rejected cleanly (no 500, no create)
+        bad_res = self.client.post(
+            "/report/cards/",
+            {
+                "action": "create_student",
+                "full_name": "Bad Phone Student",
+                "class_stream": "S.1 North",
+                "parent_phone": "0777777777",
+            },
+            follow=True,
+        )
+        self.assertEqual(bad_res.status_code, 200)
+        self.assertFalse(Student.objects.filter(full_name="Bad Phone Student").exists())
+
+        # 2. Create Byaruhanga Paul (S.2 East, 0772888999)
+        create_res = self.client.post(
+            "/report/cards/",
+            {
+                "action": "create_student",
+                "full_name": "Byaruhanga Paul",
+                "class_stream": "S.2 East",
+                "parent_phone": "0772888999",
+            },
+        )
+        self.assertEqual(create_res.status_code, 200)
+        html = create_res.content.decode()
+        self.assertIn("Byaruhanga Paul", html)
+        self.assertIn("S.2 East", html)
+        paul = Student.objects.get(full_name="Byaruhanga Paul")
+        self.assertEqual(paul.parent_phone, "256772888999")
+        mock_sms.assert_called_once()
+        self.assertEqual(mock_sms.call_args.kwargs["class_stream"], "S.2 East")
+        self.assertEqual(mock_sms.call_args.kwargs["code"], paul.student_reg_no)
+
+        # 3. Create a second student Nabirye Sarah and test repeated Reset PIN calls
+        sarah = Student(
+            school=self.school,
+            full_name="Nabirye Sarah",
+            class_stream="S.3 West",
+            parent_phone="256752123456",
+        )
+        sarah.set_pin("1234")
+        sarah.save()
+
+        mock_sms.reset_mock()
+        for target_student in (sarah, paul):
+            reset_res = self.client.post(
+                "/report/cards/",
+                {"action": "reset_pin", "student_pk": str(target_student.pk)},
+            )
+            self.assertEqual(reset_res.status_code, 200)
+            self.assertIn(target_student.full_name, reset_res.content.decode())
+        self.assertEqual(mock_sms.call_count, 2)
+
+    def test_ug_phone_validation_and_network_auto_detection(self):
+        from wallet.views import _validate_ug_phone, detect_ug_network
+
+        for raw, expected_norm, expected_net in [
+            ("0772888999", "256772888999", "MTN"),
+            ("+256 782 111 222", "256782111222", "MTN"),
+            ("0761234567", "256761234567", "MTN"),
+            ("0392123456", "256392123456", "MTN"),
+            ("0701234567", "256701234567", "Airtel"),
+            ("0740123456", "256740123456", "Airtel"),
+            ("0752123456", "256752123456", "Airtel"),
+        ]:
+            norm, err = _validate_ug_phone(raw)
+            self.assertIsNone(err, msg=f"Unexpected error for {raw}: {err}")
+            self.assertEqual(norm, expected_norm)
+            self.assertEqual(detect_ug_network(norm), expected_net)
+
+        for bad in ["0777777777", "0712345678", "077212345", "abc1234567", "+254712345678"]:
+            norm, err = _validate_ug_phone(bad)
+            self.assertIsNone(norm)
+            self.assertIsNotNone(err)
+
+    def test_professional_email_validation_in_onboarding_and_staff_settings(self):
+        from wallet.views import _validate_professional_email
+
+        for bad_email in ["not-an-email", "bursar@school", "a..b@school.ac.ug", ".a@school.ac.ug"]:
+            _, err = _validate_professional_email(bad_email, required=False)
+            self.assertIsNotNone(err, msg=f"Expected rejection for {bad_email}")
+
+        norm_email, err = _validate_professional_email("  Bursar@Mengo.ac.ug ", required=True)
+        self.assertIsNone(err)
+        self.assertEqual(norm_email, "bursar@mengo.ac.ug")
+
+        # Onboarding wizard rejects invalid email on Step 3 server-side
+        res = self.client.post(
+            "/schools/register/",
+            {
+                "school_name": "Test Academy",
+                "school_type": "PRIVATE",
+                "moe_reg_no": "ME/22/9999",
+                "district": "Kampala",
+                "contact_name": "Kato John",
+                "contact_nid": "CM90012345ABCD",
+                "contact_phone": "0772888999",
+                "contact_email": "invalid-email-no-domain",
+                "consent_accepted": "on",
+                "otp_code": "123456",
+            },
+        )
+        self.assertEqual(res.status_code, 200)
+        self.assertIn("valid email address", res.content.decode().lower())
+
+        # Staff creation rejects invalid email cleanly and saves valid email
+        self.client.login(username="pilot_head", password="StrongPassword123!")
+        bad_staff = self.client.post(
+            "/school/settings/",
+            {
+                "action": "create_staff",
+                "username": "bad_email_bursar",
+                "email": "wrong@nodot",
+                "role": "BURSAR",
+                "password": "StrongPassword123!",
+            },
+            follow=True,
+        )
+        self.assertEqual(bad_staff.status_code, 200)
+        self.assertFalse(User.objects.filter(username="bad_email_bursar").exists())
+
+    @patch("wallet.sms_service.SMSService")
+    def test_sms_three_tier_modes_and_sender_id_passthrough(self, mock_sms_cls):
+        mock_instance = mock_sms_cls.return_value
+        mock_instance.send.return_value = {
+            "SMSMessageData": {"Recipients": [{"statusCode": 101, "status": "Success"}]}
+        }
+
+        # Tier 1: Local dev mode (AT_API_KEY empty) -> exposes sandbox_otp
+        with override_settings(AT_USERNAME="sandbox", AT_API_KEY="", AT_SENDER_ID="", LIVE_PAYMENTS_ENABLED=False):
+            cache.clear()
+            r1 = self.client.post(
+                "/api/schools/register/send-otp/",
+                data=json.dumps({"contact_phone": "0772888999"}),
+                content_type="application/json",
+            )
+            self.assertEqual(r1.status_code, 200)
+            b1 = r1.json()
+            self.assertEqual(b1["mode"], "SANDBOX")
+            self.assertEqual(b1["network"], "MTN")
+            self.assertIn("sandbox_otp", b1)
+
+        # Tier 2: AT Sandbox configured (AT_USERNAME=sandbox + AT_API_KEY set) -> dispatches to AT Sandbox, hides OTP
+        with override_settings(
+            AT_USERNAME="sandbox",
+            AT_API_KEY="atsk_sandbox_test_key",
+            AT_SENDER_ID="",
+            LIVE_PAYMENTS_ENABLED=False,
+        ):
+            cache.clear()
+            r2 = self.client.post(
+                "/api/schools/register/send-otp/",
+                data=json.dumps({"contact_phone": "0752111222"}),
+                content_type="application/json",
+            )
+            self.assertEqual(r2.status_code, 200)
+            b2 = r2.json()
+            self.assertEqual(b2["mode"], "AT_SANDBOX")
+            self.assertEqual(b2["network"], "Airtel")
+            self.assertNotIn("sandbox_otp", b2)
+            mock_sms_cls.assert_called_with("sandbox", "atsk_sandbox_test_key")
+
+        # Tier 3: Live AT credentials + Sender ID -> passes sender_id cleanly without code changes
+        with override_settings(
+            AT_USERNAME="canteenpay_ug",
+            AT_API_KEY="atsk_live_test_key",
+            AT_SENDER_ID="CanteenPay",
+            LIVE_PAYMENTS_ENABLED=True,
+        ):
+            cache.clear()
+            r3 = self.client.post(
+                "/api/schools/register/send-otp/",
+                data=json.dumps({"contact_phone": "0782333444"}),
+                content_type="application/json",
+            )
+            self.assertEqual(r3.status_code, 200)
+            b3 = r3.json()
+            self.assertEqual(b3["mode"], "LIVE")
+            mock_sms_cls.assert_called_with("canteenpay_ug", "atsk_live_test_key")
+            _, kwargs = mock_instance.send.call_args
+            self.assertEqual(kwargs["sender_id"], "CanteenPay")
+
+    def test_platform_onboarding_portal_replaces_admin_kyc_workflow(self):
+        from wallet.models import AuditLog, SchoolOnboardingRequest
+
+        req1 = SchoolOnboardingRequest.objects.create(
+            school_name="Nsambya Parents School",
+            school_type="PRIVATE",
+            moe_reg_no="ME/22/7711",
+            district="Kampala",
+            contact_name="Ssemakula Peter",
+            contact_nid="CM88012345WXYZ",
+            contact_phone="256772334455",
+            phone_verified=True,
+            contact_email="bursar@nsambya.ac.ug",
+        )
+        req2 = SchoolOnboardingRequest.objects.create(
+            school_name="Duplicate School Req",
+            school_type="PRIVATE",
+            moe_reg_no="ME/22/7712",
+            district="Wakiso",
+            contact_name="Jane Doe",
+            contact_nid="CF88012345WXYZ",
+            contact_phone="256702334455",
+            phone_verified=True,
+        )
+
+        # Non-superuser staff gets 403
+        self.client.login(username="pilot_head", password="StrongPassword123!")
+        self.assertEqual(self.client.get("/platform/onboarding/").status_code, 403)
+
+        # Superuser loads portal & approves req1
+        self.client.login(username="platform_admin", password="StrongPassword123!")
+        portal = self.client.get("/platform/onboarding/")
+        self.assertEqual(portal.status_code, 200)
+        self.assertIn("Nsambya Parents School", portal.content.decode())
+
+        app_res = self.client.post(
+            "/platform/onboarding/",
+            {
+                "action": "approve_request",
+                "req_id": str(req1.pk),
+                "status_filter": "PENDING",
+                "review_notes": "NIN & MoES checked",
+            },
+            follow=True,
+        )
+        self.assertEqual(app_res.status_code, 200)
+        req1.refresh_from_db()
+        self.assertEqual(req1.status, "APPROVED")
+        self.assertEqual(req1.review_notes, "NIN & MoES checked")
+        created_school = School.objects.get(name="Nsambya Parents School")
+        self.assertIn("/schools/onboarding/stage2/", app_res.content.decode())
+
+        # Superuser updates subaccount
+        sub_res = self.client.post(
+            "/platform/onboarding/",
+            {
+                "action": "update_subaccount",
+                "school_id": str(created_school.pk),
+                "subaccount_id": "RS_LIVE_9988",
+                "settlement_account_details": "Stanbic Kampala 90300112233",
+            },
+            follow=True,
+        )
+        self.assertEqual(sub_res.status_code, 200)
+        created_school.refresh_from_db()
+        self.assertEqual(created_school.subaccount_id, "RS_LIVE_9988")
+
+        # Superuser declines req2
+        dec_res = self.client.post(
+            "/platform/onboarding/",
+            {
+                "action": "decline_request",
+                "req_id": str(req2.pk),
+                "status_filter": "PENDING",
+                "review_notes": "Invalid MoES doc",
+            },
+            follow=True,
+        )
+        self.assertEqual(dec_res.status_code, 200)
+        req2.refresh_from_db()
+        self.assertEqual(req2.status, "DECLINED")
+        self.assertTrue(AuditLog.objects.filter(action="KYC_APPROVED").exists())
+        self.assertTrue(AuditLog.objects.filter(action="KYC_DECLINED").exists())
+        self.assertTrue(AuditLog.objects.filter(action="SCHOOL_SUBACCOUNT_UPDATED").exists())
+
+    def test_staff_email_password_reset_form_visible(self):
+        res = self.client.get("/staff/password-reset/")
+        self.assertEqual(res.status_code, 200)
+        html = res.content.decode()
+        self.assertIn('type="email"', html)
+        self.assertIn('name="email"', html)
+        self.assertIn("Send Email Reset Link", html)
+

@@ -400,16 +400,23 @@ function computeFeeSummary(amt) {
 }
 
 function updateNetworkStyle() {
-    const phone = document.getElementById("phone").value.replace(/[\s+\-]/g, "");
+    const raw = document.getElementById("phone").value;
+    const info = typeof inspectUgPhone === "function" ? inspectUgPhone(raw) : null;
+    const phone = raw.replace(/[\s+\-()]/g, "");
+    const netSel = document.getElementById("networkSelect");
     const btn   = document.getElementById("payBtn");
     const amt   = rawAmount();
     const totalLabel = (!isNaN(amt) && amt > 0)
         ? ` — UGX ${computeFeeSummary(amt).totalCharged.toLocaleString("en-UG")}`
         : "";
-    if (/^(0|256)?(70|75|74)/.test(phone)) {
+    const isAirtel = (info && info.network === "Airtel Uganda") || /^(0|256)?(70|75|74)/.test(phone);
+    const isMtn = (info && info.network === "MTN Uganda") || /^(0|256)?(77|78|76|39)/.test(phone);
+    if (isAirtel) {
+        if (netSel && netSel.value !== "airtel") netSel.value = "airtel";
         btn.style.background = "#e11d48"; btn.style.color = "#ffffff";
         btn.textContent = `Send via Airtel Money${totalLabel}`;
-    } else if (/^(0|256)?(77|78|76|39)/.test(phone)) {
+    } else if (isMtn) {
+        if (netSel && netSel.value !== "mtn") netSel.value = "mtn";
         btn.style.background = "#f59e0b"; btn.style.color = "#111827";
         btn.textContent = `Send via MTN MoMo${totalLabel}`;
     } else {

@@ -1,8 +1,11 @@
 import logging
 import re
+import uuid
 import requests
 from django.conf import settings
+from django.core.mail import send_mail
 from django.core.signing import BadSignature, SignatureExpired, TimestampSigner
+from django.utils import timezone
 
 logger = logging.getLogger(__name__)
 
@@ -101,3 +104,98 @@ def verify_uganda_nin(raw_nin: str, full_name: str = "") -> dict:
             "API onboarding — your National ID will be verified manually during Stage 2 review."
         ),
     }
+
+
+def allocate_school_prefix(school_name: str) -> str:
+    """Allocates a unique 3-character uppercase prefix (e.g. ARI) for a new School."""
+    from .models import School
+
+    letters = "".join(ch for ch in (school_name or "").upper() if ch.isalpha())
+    base = (letters[:3] or "SCH").ljust(3, "X")
+    if not School.objects.filter(code_prefix=base).exists():
+        return base
+    for idx in range(1, 100):
+        candidate = f"{base[:2]}{idx % 10}" if idx < 10 else f"{base[0]}{idx:02d}"
+        if not School.objects.filter(code_prefix=candidate).exists():
+            return candidate
+    return f"S{uuid.uuid4().hex[:4].upper()}"
+
+
+def approve_onboarding_request(req, reviewer, *, request=None, review_notes: str = ""):
+    """
+    Approves a KYC Stage 1 SchoolOnboardingRequest, creates its School record
+    if missing, sends the signed 14-day Stage 2 KYC setup email, and logs audit trail.
+    Returns (school, created_bool, stage2_url).
+    """
+    from .models import AuditLog, School
+
+    now = timezone.now()
+    school = School.objects.filter(name__iexact=req.school_name).first()
+    created = False
+    if school is None:
+        school = School.objects.create(
+            name=req.school_name,
+            code_prefix=allocate_school_prefix(req.school_name),
+        )
+        created = True
+
+    req.status = "APPROVED"
+    req.reviewed_by = reviewer
+    req.reviewed_at = now
+    update_fields = ["status", "reviewed_by", "reviewed_at"]
+    if review_notes:
+        req.review_notes = review_notes[:1000]
+        update_fields.append("review_notes")
+    req.save(update_fields=update_fields)
+
+    token = make_stage2_token(req.id)
+    stage2_path = f"/schools/onboarding/stage2/{token}/"
+    try:
+        stage2_url = request.build_absolute_uri(stage2_path) if request is not None else stage2_path
+    except Exception:
+        stage2_url = stage2_path
+
+    if req.contact_email:
+        send_mail(
+            subject=f"CanteenPay Uganda — {req.school_name} Approved (Complete Stage 2 Bank Setup)",
+            message=(
+                f"Hello {req.contact_name},\n\n"
+                f"Your school onboarding request for {req.school_name} has been approved.\n"
+                f"Assigned CanteenPay Code Prefix: {school.code_prefix}\n\n"
+                f"Please complete Stage 2 KYC (settlement bank account & school licence upload) "
+                f"within 14 days using this secure link:\n{stage2_url}\n\n"
+                f"Thank you,\nCanteenPay Uganda Onboarding Team"
+            ),
+            from_email=getattr(settings, "DEFAULT_FROM_EMAIL", "noreply@canteenpay.ug"),
+            recipient_list=[req.contact_email],
+            fail_silently=True,
+        )
+
+    AuditLog.objects.create(
+        actor=reviewer,
+        school=school,
+        action="KYC_APPROVED",
+        target_ref=str(req.id)[:8].upper(),
+        details=f"Approved onboarding for {req.school_name} (MoE {req.moe_reg_no}, NIN {req.contact_nid}).",
+    )
+    return school, created, stage2_url
+
+
+def decline_onboarding_request(req, reviewer, *, review_notes: str = ""):
+    """Declines a SchoolOnboardingRequest with optional notes and logs AuditLog."""
+    from .models import AuditLog
+
+    req.status = "DECLINED"
+    req.reviewed_by = reviewer
+    req.reviewed_at = timezone.now()
+    update_fields = ["status", "reviewed_by", "reviewed_at"]
+    if review_notes:
+        req.review_notes = review_notes[:1000]
+        update_fields.append("review_notes")
+    req.save(update_fields=update_fields)
+    AuditLog.objects.create(
+        actor=reviewer,
+        action="KYC_DECLINED",
+        target_ref=str(req.id)[:8].upper(),
+        details=f"Declined onboarding for {req.school_name}. {review_notes}".strip(),
+    )

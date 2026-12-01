@@ -168,11 +168,13 @@
         <!-- ── STEP 3: Contact Phone, Email & PDPA Consent (Auto-sends OTP on Next) ── -->
         <div class="wizard-step" id="step-3">
             <label for="contact_phone">Uganda Phone / WhatsApp Number</label>
-            <input type="tel" id="contact_phone" name="contact_phone" value="{{ form_data.contact_phone|default:'' }}" placeholder="e.g. 0772123456" required>
-            <div class="field-hint">A 6-digit SMS verification code will be sent automatically to this number in the next step.</div>
+            <input type="tel" id="contact_phone" name="contact_phone" value="{{ form_data.contact_phone|default:'' }}" placeholder="e.g. 0772123456 or 0752123456" required>
+            <div class="field-hint">MTN (077/078/076/039) or Airtel (070/074/075) — detected automatically. A 6-digit SMS code sends in the next step.</div>
+            <div id="phoneNetworkStatus" class="verify-status"></div>
 
             <label for="contact_email">Official Email (Recommended — receives Stage 2 bank setup link)</label>
-            <input type="email" id="contact_email" name="contact_email" value="{{ form_data.contact_email|default:'' }}" placeholder="e.g. bursar@school.ac.ug">
+            <input type="email" id="contact_email" name="contact_email" value="{{ form_data.contact_email|default:'' }}" placeholder="e.g. bursar@school.ac.ug" oninput="checkEmailField()" onblur="checkEmailField()">
+            <div id="emailStatus" class="verify-status"></div>
 
             <label for="notes">Additional Notes (Optional)</label>
             <textarea id="notes" name="notes" rows="2" placeholder="e.g. Looking to start next term with 450 boarding students.">{{ form_data.notes|default:'' }}</textarea>
@@ -466,9 +468,17 @@ async function nextFromStep(stepNum) {
     }
     if (stepNum === 3) {
         const phone = document.getElementById("contact_phone").value.trim();
+        const email = document.getElementById("contact_email").value.trim();
         const consent = document.getElementById("consent_accepted").checked;
-        if (!phone) {
-            showClientError("Step 3: Enter your Uganda phone number.");
+        const phoneRes = inspectUgPhone(phone);
+        if (!phone || !phoneRes.ok) {
+            if (typeof refreshWizardPhone === "function") refreshWizardPhone();
+            showClientError(`Step 3: ${phoneRes.error || "Enter a valid Uganda MTN or Airtel phone number."}`);
+            return;
+        }
+        const emailErr = checkEmailField();
+        if (emailErr) {
+            showClientError(`Step 3: ${emailErr}`);
             return;
         }
         if (!consent) {
@@ -500,6 +510,38 @@ async function nextFromStep(stepNum) {
     }
 }
 
+function checkEmailField() {
+    const input = document.getElementById("contact_email");
+    const statusEl = document.getElementById("emailStatus");
+    const val = input.value.trim();
+    if (!val) {
+        statusEl.style.display = "none";
+        input.style.borderColor = "";
+        return null;
+    }
+    const err = validateProfessionalEmail(val, false);
+    statusEl.style.display = "block";
+    if (err) {
+        statusEl.style.color = "#dc2626";
+        statusEl.style.background = "rgba(220,38,38,0.08)";
+        statusEl.style.borderColor = "#f87171";
+        statusEl.textContent = `✗ ${err}`;
+        input.style.borderColor = "#ef4444";
+        return err;
+    }
+    statusEl.style.color = "#059669";
+    statusEl.style.background = "var(--badge-bg)";
+    statusEl.style.borderColor = "var(--badge-brd)";
+    statusEl.textContent = "✓ Valid email address";
+    input.style.borderColor = "#10b981";
+    return null;
+}
+
+const refreshWizardPhone = attachUgPhoneBadge(
+    document.getElementById("contact_phone"),
+    document.getElementById("phoneNetworkStatus")
+);
+checkEmailField();
 goStep(currentStep);
 </script>
 {% endblock %}

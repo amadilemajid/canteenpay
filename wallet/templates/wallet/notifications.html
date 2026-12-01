@@ -1,0 +1,123 @@
+{% extends "wallet/base_staff.html" %}
+{% block title %}CanteenPay | Notifications &amp; SMS Logs{% endblock %}
+{% block nav_notifications %}active{% endblock %}
+{% block extra_style %}
+<style>
+  .wrap { max-width: 1020px; margin: 0 auto; padding: 20px 16px; }
+  .panel { background: var(--card); border-radius: 12px; padding: 18px 20px; box-shadow: var(--card-shadow); margin-bottom: 18px; }
+  .top-row { display: flex; justify-content: space-between; align-items: center; gap: 10px; flex-wrap: wrap; margin-bottom: 14px; }
+  .tabs { display: flex; gap: 8px; flex-wrap: wrap; }
+  .tab { padding: 7px 14px; border-radius: 999px; font-size: 0.84rem; font-weight: 700; text-decoration: none; background: var(--btn-sec-bg); color: var(--btn-sec-txt); border: 1px solid var(--btn-sec-brd); }
+  .tab.active { background: var(--accent); color: #fff; border-color: var(--accent); }
+  .btn-sec { padding: 7px 12px; border-radius: 7px; border: 1px solid var(--btn-sec-brd); background: var(--btn-sec-bg); color: var(--btn-sec-txt); font-weight: 700; cursor: pointer; font-size: 0.82rem; text-decoration: none; }
+  .alert-msg { padding: 10px 13px; border-radius: 8px; margin-bottom: 12px; background: var(--alert-ok-bg); color: var(--alert-ok-txt); font-size: 0.88rem; font-weight: 600; }
+  .notif-item { border: 1px solid var(--sidebar-brd); border-radius: 10px; padding: 12px 14px; margin-bottom: 10px; display: flex; justify-content: space-between; align-items: flex-start; gap: 12px; flex-wrap: wrap; }
+  .notif-item.unread { border-left: 4px solid var(--accent); background: rgba(16,185,129,0.08); }
+  .cat-pill { display: inline-block; padding: 2px 8px; border-radius: 999px; font-size: 0.72rem; font-weight: 800; background: #1e293b; color: #93c5fd; margin-right: 6px; }
+  .sms-badge { display: inline-block; padding: 2px 8px; border-radius: 999px; font-size: 0.72rem; font-weight: 800; }
+  .s-SENT { background: #d1fae5; color: #065f46; }
+  .s-FAILED { background: #fee2e2; color: #991b1b; }
+  .s-SKIPPED { background: #fef3c7; color: #92400e; }
+  table { width: 100%; border-collapse: collapse; margin-top: 8px; }
+  th, td { padding: 9px 8px; border-bottom: 1px solid var(--sidebar-brd); text-align: left; font-size: 0.83rem; vertical-align: top; }
+  th { color: var(--muted); font-size: 0.73rem; text-transform: uppercase; }
+</style>
+{% endblock %}
+{% block content %}
+<div class="wrap">
+  {% if messages %}
+    {% for m in messages %}
+      <div class="alert-msg">{{ m }}</div>
+    {% endfor %}
+  {% endif %}
+
+  <div class="panel">
+    <div class="top-row">
+      <div>
+        <h2 style="margin:0;">🔔 Notifications &amp; Alert Delivery</h2>
+        <p style="margin:4px 0 0; color:var(--muted); font-size:0.86rem;">
+          Real-time school &amp; platform activity alerts (top-ups, refunds, PIN lockouts, KYC events) and SMS gateway logs.
+        </p>
+      </div>
+      <div class="tabs">
+        <a href="?tab=alerts" class="tab {% if active_tab == 'alerts' %}active{% endif %}">🔔 Alerts ({{ alert_items|length }})</a>
+        {% if can_view_sms %}
+        <a href="?tab=sms" class="tab {% if active_tab == 'sms' %}active{% endif %}">📩 SMS Delivery Log</a>
+        {% endif %}
+      </div>
+    </div>
+
+    {% if active_tab == 'alerts' %}
+      {% if unread_notifications_count > 0 %}
+      <form method="post" style="margin-bottom:14px;">
+        {% csrf_token %}
+        <input type="hidden" name="action" value="mark_all_read">
+        <button type="submit" class="btn-sec">✓ Mark All Read ({{ unread_notifications_count }})</button>
+      </form>
+      {% endif %}
+
+      {% for n in alert_items %}
+      <div class="notif-item {% if n.is_unread %}unread{% endif %}">
+        <div style="flex:1; min-width:220px;">
+          <div style="margin-bottom:4px;">
+            <span class="cat-pill">{{ n.category }}</span>
+            <strong>{{ n.title }}</strong>
+            {% if n.is_unread %}<span style="color:var(--accent); font-size:0.74rem; font-weight:800; margin-left:6px;">● NEW</span>{% endif %}
+          </div>
+          {% if n.body %}
+          <div style="font-size:0.86rem; color:var(--label); line-height:1.4;">{{ n.body }}</div>
+          {% endif %}
+          <div style="font-size:0.75rem; color:var(--muted); margin-top:5px;">
+            {{ n.created_at|date:"d M Y, H:i" }}{% if n.school %} · {{ n.school.name }}{% endif %}
+          </div>
+        </div>
+        <div style="display:flex; gap:6px; align-items:center;">
+          {% if n.link_url %}
+          <a href="{{ n.link_url }}" class="btn-sec">Open →</a>
+          {% endif %}
+          {% if n.is_unread %}
+          <form method="post" style="margin:0;">
+            {% csrf_token %}
+            <input type="hidden" name="action" value="mark_one_read">
+            <input type="hidden" name="notification_id" value="{{ n.pk }}">
+            <button type="submit" class="btn-sec">✓ Read</button>
+          </form>
+          {% endif %}
+        </div>
+      </div>
+      {% empty %}
+      <p style="color:var(--muted); font-size:0.9rem;">No notifications yet. Events like Mobile Money top-ups, refunds, PIN lockouts, and KYC submissions will appear here.</p>
+      {% endfor %}
+    {% else %}
+      <div style="overflow-x:auto;">
+        <table>
+          <thead>
+            <tr>
+              <th>Time</th>
+              <th>Event</th>
+              <th>Recipient</th>
+              <th>Mode</th>
+              <th>Status</th>
+              <th>Message</th>
+            </tr>
+          </thead>
+          <tbody>
+          {% for log in sms_logs %}
+            <tr>
+              <td style="white-space:nowrap;">{{ log.created_at|date:"d M H:i" }}</td>
+              <td><code>{{ log.event_type }}</code></td>
+              <td>{{ log.recipient_phone }}</td>
+              <td>{{ log.mode }}</td>
+              <td><span class="sms-badge s-{{ log.status }}">{{ log.status }}</span></td>
+              <td style="max-width:340px;">{{ log.message }}{% if log.status == 'FAILED' and log.provider_response %}<div style="color:#f87171; font-size:0.74rem; margin-top:3px;">{{ log.provider_response|truncatechars:140 }}</div>{% endif %}</td>
+            </tr>
+          {% empty %}
+            <tr><td colspan="6" style="color:var(--muted);">No SMS logs recorded yet.</td></tr>
+          {% endfor %}
+          </tbody>
+        </table>
+      </div>
+    {% endif %}
+  </div>
+</div>
+{% endblock %}

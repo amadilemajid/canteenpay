@@ -2835,3 +2835,344 @@ class RealWorldValidationAndPlatformPortalTests(TestCase):
         self.assertIn('name="email"', html)
         self.assertIn("Send Email Reset Link", html)
 
+
+@override_settings(PASSWORD_HASHERS=["django.contrib.auth.hashers.MD5PasswordHasher"])
+class NotificationSmsRulesAndOpsTests(TransactionTestCase):
+    """Covers in-app Bell Notifications, SmsDeliveryLog, SMS rules, KYC emails, daily digest, CSV preview, and parent statement."""
+
+    def setUp(self):
+        cache.clear()
+        from wallet.models import StaffProfile
+
+        self.school_a = School.objects.create(
+            name="Kampala Pilot High",
+            code_prefix="KPH",
+            daily_spend_limit=Decimal("10000.00"),
+            low_balance_threshold=Decimal("1000.00"),
+            subaccount_id="RS_KPH_1",
+        )
+        self.school_b = School.objects.create(
+            name="Entebbe Annex",
+            code_prefix="ENA",
+            daily_spend_limit=Decimal("10000.00"),
+        )
+        self.head_a = User.objects.create_user(
+            username="notif_head_a",
+            email="head@kph.ac.ug",
+            password="StrongPassword123!",
+            is_staff=True,
+        )
+        StaffProfile.objects.create(user=self.head_a, school=self.school_a, role="HEADTEACHER")
+        self.bursar_a = User.objects.create_user(
+            username="notif_bursar_a",
+            email="bursar@kph.ac.ug",
+            password="StrongPassword123!",
+            is_staff=True,
+        )
+        StaffProfile.objects.create(user=self.bursar_a, school=self.school_a, role="BURSAR")
+        self.canteen_a = User.objects.create_user(
+            username="notif_canteen_a",
+            email="canteen@kph.ac.ug",
+            password="StrongPassword123!",
+            is_staff=True,
+        )
+        StaffProfile.objects.create(user=self.canteen_a, school=self.school_a, role="CANTEEN")
+        self.head_b = User.objects.create_user(
+            username="notif_head_b",
+            email="head@ena.ac.ug",
+            password="StrongPassword123!",
+            is_staff=True,
+        )
+        StaffProfile.objects.create(user=self.head_b, school=self.school_b, role="HEADTEACHER")
+        self.superuser = User.objects.create_superuser(
+            username="notif_super",
+            email="ops@canteenpay.ug",
+            password="StrongPassword123!",
+        )
+
+        self.student_a = Student(
+            school=self.school_a,
+            full_name="Okello Brian",
+            class_stream="S.2 North",
+            parent_phone="256772111222",
+            wallet_balance=Decimal("20000.00"),
+        )
+        self.student_a.set_pin("1234")
+        self.student_a.save()
+
+    @patch("wallet.aggregator_service.verify_flw_transaction_by_ref")
+    def test_notifications_created_and_scoped_across_money_security_and_kyc(self, mock_flw):
+        from django.core import mail
+        from wallet.kyc_service import decline_onboarding_request, make_stage2_token
+        from wallet.models import Notification, SchoolOnboardingRequest, SmsDeliveryLog
+
+        # 1. Parent MoMo top-up credited -> notifies school + logs TOPUP_RECEIPT SMS
+        topup = WalletTopUp.objects.create(
+            student=self.student_a,
+            payer_phone="256772111222",
+            amount=Decimal("10000.00"),
+            platform_fee=Decimal("140.00"),
+        )
+        mock_flw.return_value = {
+            "status": "success",
+            "data": {"status": "successful", "currency": "UGX", "amount": 10140},
+        }
+        from wallet.aggregator_service import verify_and_credit_flw_topup
+
+        outcome, _, _ = verify_and_credit_flw_topup(str(topup.momo_reference_id))
+        self.assertEqual(outcome, "CREDITED")
+        self.assertTrue(
+            Notification.objects.filter(school=self.school_a, category="TOPUP").exists()
+        )
+        self.assertTrue(
+            SmsDeliveryLog.objects.filter(
+                school=self.school_a, event_type="TOPUP_RECEIPT", status="SKIPPED"
+            ).exists()
+        )
+
+        # 2. Bursar Cash deposit (HEADTEACHER notification) & Refund (BURSAR_HEAD notification)
+        BursarCashTopUp.objects.create(
+            student=self.student_a,
+            amount=Decimal("5000.00"),
+            receipt_note="Desk receipt",
+            received_by=self.bursar_a,
+        )
+        self.assertTrue(
+            Notification.objects.filter(
+                school=self.school_a, category="CASH_TOPUP", target_role="HEADTEACHER"
+            ).exists()
+        )
+        order = CanteenOrder.objects.create(
+            student=self.student_a,
+            amount=Decimal("3000.00"),
+            items_note="Lunch",
+            attendant=self.canteen_a,
+        )
+        CanteenRefund.objects.create(
+            order=order, amount=Decimal("3000.00"), reason="Cancelled", refunded_by=self.bursar_a
+        )
+        self.assertTrue(
+            Notification.objects.filter(school=self.school_a, category="REFUND").exists()
+        )
+
+        # 3. Parent freezes wallet -> ALL_SCHOOL notification + WALLET_CONTROL SMS
+        freeze_res = self.client.post(
+            "/api/parent/settings/",
+            data=json.dumps({
+                "student_reg_no": self.student_a.student_reg_no,
+                "pin": "1234",
+                "parent_frozen": True,
+            }),
+            content_type="application/json",
+        )
+        self.assertEqual(freeze_res.status_code, 200)
+        self.assertTrue(
+            Notification.objects.filter(
+                school=self.school_a, category="WALLET_CONTROL", target_role="ALL_SCHOOL"
+            ).exists()
+        )
+        self.assertTrue(
+            SmsDeliveryLog.objects.filter(
+                school=self.school_a, event_type="WALLET_CONTROL"
+            ).exists()
+        )
+
+        # 4. 5 wrong PIN attempts -> PIN_LOCKOUT notification
+        self.client.login(username="notif_canteen_a", password="StrongPassword123!")
+        for _ in range(5):
+            self.client.post(
+                "/api/canteen/checkout/",
+                data=json.dumps({
+                    "student_reg_no": self.student_a.student_reg_no,
+                    "amount": 1000,
+                    "pin": "9999",
+                }),
+                content_type="application/json",
+            )
+        self.assertTrue(
+            Notification.objects.filter(school=self.school_a, category="PIN_LOCKOUT").exists()
+        )
+
+        # 5. KYC Stage 1 & Stage 2 notify platform admins via bell + email; decline emails applicant
+        otp_r = self.client.post(
+            "/api/schools/register/send-otp/",
+            data=json.dumps({"contact_phone": "0772445566"}),
+            content_type="application/json",
+        )
+        otp_code = otp_r.json()["sandbox_otp"]
+        self.client.post(
+            "/schools/register/",
+            {
+                "school_name": "Gulu Progressive SS",
+                "school_type": "PRIVATE",
+                "moe_reg_no": "ME/22/8811",
+                "district": "Gulu",
+                "contact_name": "Odong Moses",
+                "contact_nid": "CM85012345ABCD",
+                "contact_phone": "0772445566",
+                "contact_email": "head@guluprog.ac.ug",
+                "consent_accepted": "on",
+                "otp_code": otp_code,
+            },
+        )
+        self.assertTrue(
+            Notification.objects.filter(
+                target_role="PLATFORM_ADMIN", category="KYC_SUBMITTED"
+            ).exists()
+        )
+        self.assertTrue(any("Gulu Progressive SS" in m.subject for m in mail.outbox))
+
+        req = SchoolOnboardingRequest.objects.get(school_name="Gulu Progressive SS")
+        req.status = "APPROVED"
+        req.save(update_fields=["status"])
+        token = make_stage2_token(req.id)
+        mail.outbox.clear()
+        self.client.post(
+            f"/schools/onboarding/stage2/{token}/",
+            {
+                "bank_name": "Stanbic Bank",
+                "bank_account_name": "Gulu Progressive SS",
+                "bank_account_number": "90300998877",
+            },
+        )
+        self.assertTrue(
+            Notification.objects.filter(
+                target_role="PLATFORM_ADMIN", category="KYC_STAGE2"
+            ).exists()
+        )
+        self.assertTrue(any("ops@canteenpay.ug" in m.to for m in mail.outbox))
+        self.assertTrue(any("head@guluprog.ac.ug" in m.to for m in mail.outbox))
+
+        mail.outbox.clear()
+        decline_onboarding_request(req, self.superuser, review_notes="Missing EMIS stamp")
+        self.assertTrue(
+            any("head@guluprog.ac.ug" in m.to and "Missing EMIS stamp" in m.body for m in mail.outbox)
+        )
+
+        # 6. Multi-school isolation & per-user NotificationRead tracking
+        self.client.login(username="notif_head_b", password="StrongPassword123!")
+        b_unread = self.client.get("/api/notifications/unread/").json()["unread_count"]
+        self.assertEqual(b_unread, 0)
+
+        self.client.login(username="notif_bursar_a", password="StrongPassword123!")
+        bursar_unread = self.client.get("/api/notifications/unread/").json()["unread_count"]
+        self.assertGreaterEqual(bursar_unread, 4)  # TOPUP, REFUND, WALLET_CONTROL, PIN_LOCKOUT
+        self.client.post("/notifications/mark-read/", data=json.dumps({}), content_type="application/json")
+        self.assertEqual(self.client.get("/api/notifications/unread/").json()["unread_count"], 0)
+
+        # Headteacher A STILL has unread notifications (including CASH_TOPUP)
+        self.client.login(username="notif_head_a", password="StrongPassword123!")
+        head_unread = self.client.get("/api/notifications/unread/").json()["unread_count"]
+        self.assertGreaterEqual(head_unread, 5)
+        sms_page = self.client.get("/notifications/?tab=sms")
+        self.assertEqual(sms_page.status_code, 200)
+        self.assertIn("TOPUP_RECEIPT", sms_page.content.decode())
+
+    @patch("wallet.sms_service.SMSService")
+    def test_school_sms_purchase_rules_and_delivery_log(self, mock_sms_cls):
+        from wallet.models import SmsDeliveryLog
+
+        mock_sms_cls.return_value.send.return_value = {
+            "SMSMessageData": {"Recipients": [{"statusCode": 101, "status": "Success"}]}
+        }
+        self.client.login(username="notif_head_a", password="StrongPassword123!")
+        self.client.post(
+            "/school/settings/",
+            {
+                "action": "update_school",
+                "daily_spend_limit": "10000",
+                "low_balance_threshold": "1000",
+                "sms_on_purchase": "on",
+                "sms_purchase_min_amount": "3000",
+            },
+        )
+        self.school_a.refresh_from_db()
+        self.assertTrue(self.school_a.sms_on_purchase)
+        self.assertEqual(self.school_a.sms_purchase_min_amount, Decimal("3000.00"))
+
+        self.client.login(username="notif_canteen_a", password="StrongPassword123!")
+        with override_settings(AT_USERNAME="sandbox", AT_API_KEY="atsk_test_key"):
+            # Purchase below min threshold (UGX 1,500) -> no PURCHASE_RECEIPT SMS
+            r1 = self.client.post(
+                "/api/canteen/checkout/",
+                data=json.dumps({
+                    "student_reg_no": self.student_a.student_reg_no,
+                    "amount": 1500,
+                    "pin": "1234",
+                }),
+                content_type="application/json",
+            )
+            self.assertEqual(r1.status_code, 200)
+            self.assertFalse(
+                SmsDeliveryLog.objects.filter(
+                    school=self.school_a, event_type="PURCHASE_RECEIPT"
+                ).exists()
+            )
+
+            # Purchase >= 3,000 (UGX 3,500) -> sends SMS and records SENT SmsDeliveryLog
+            r2 = self.client.post(
+                "/api/canteen/checkout/",
+                data=json.dumps({
+                    "student_reg_no": self.student_a.student_reg_no,
+                    "amount": 3500,
+                    "pin": "1234",
+                }),
+                content_type="application/json",
+            )
+            self.assertEqual(r2.status_code, 200)
+            self.assertTrue(
+                SmsDeliveryLog.objects.filter(
+                    school=self.school_a,
+                    event_type="PURCHASE_RECEIPT",
+                    status="SENT",
+                ).exists()
+            )
+
+    def test_daily_digest_command_csv_preview_and_parent_full_statement(self):
+        from django.core import mail
+
+        order = CanteenOrder.objects.create(
+            student=self.student_a,
+            amount=Decimal("2000.00"),
+            items_note="Juice",
+            attendant=self.canteen_a,
+        )
+        CanteenRefund.objects.create(
+            order=order, amount=Decimal("500.00"), reason="Partial", refunded_by=self.bursar_a
+        )
+        mail.outbox.clear()
+        call_command("send_daily_settlement_digest")
+        self.assertTrue(any("bursar@kph.ac.ug" in m.to for m in mail.outbox))
+        self.assertTrue(any("ops@canteenpay.ug" in m.to for m in mail.outbox))
+
+        # CSV Preview validates phones without creating records, then confirm creates
+        self.client.login(username="notif_bursar_a", password="StrongPassword123!")
+        csv_text = (
+            "full_name,class_stream,parent_phone,pin\n"
+            "Akello Jane,S.1 East,0772555666,\n"
+            "Bad Number Kid,S.1 West,0712000111,\n"
+        )
+        upload = SimpleUploadedFile("preview.csv", csv_text.encode("utf-8"), content_type="text/csv")
+        prev_res = self.client.post(
+            "/report/import-students/",
+            {"action": "preview", "csv_file": upload},
+        )
+        self.assertEqual(prev_res.status_code, 200)
+        prev_html = prev_res.content.decode()
+        self.assertIn("CSV Validation Preview", prev_html)
+        self.assertIn("MTN (256772555666)", prev_html)
+        self.assertIn("ERROR", prev_html)
+        self.assertFalse(Student.objects.filter(full_name="Akello Jane").exists())
+
+        # Parent statement includes Refund + Purchase
+        bal_res = self.client.post(
+            "/api/parent/balance/",
+            data=json.dumps({"student_reg_no": self.student_a.student_reg_no, "pin": "1234"}),
+            content_type="application/json",
+        )
+        self.assertEqual(bal_res.status_code, 200)
+        kinds = [item["kind"] for item in bal_res.json()["recent_activity"]]
+        self.assertIn("PURCHASE", kinds)
+        self.assertIn("REFUND", kinds)
+
+

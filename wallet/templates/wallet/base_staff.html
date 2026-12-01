@@ -116,6 +116,29 @@
         .topbar-btn:hover { background: #334155; }
         .topbar-btn.logout { color: #fca5a5; background: #3f1515; border-color: #7f1d1d; }
         .topbar-btn.logout:hover { background: #7f1d1d; color: #fff; }
+        .bell-wrap { position: relative; }
+        .bell-badge {
+            display: inline-block; background: #ef4444; color: #fff;
+            font-size: 0.68rem; font-weight: 800; border-radius: 999px;
+            padding: 1px 5px; margin-left: 3px; vertical-align: middle;
+        }
+        .bell-menu {
+            display: none; position: absolute; right: 0; top: 36px; width: 320px; max-width: 90vw;
+            background: var(--card); border: 1px solid var(--sidebar-brd); border-radius: 10px;
+            box-shadow: 0 12px 28px rgba(0,0,0,0.45); z-index: 300; overflow: hidden;
+        }
+        .bell-menu.open { display: block; }
+        .bell-menu-head {
+            display: flex; justify-content: space-between; align-items: center;
+            padding: 10px 12px; border-bottom: 1px solid var(--sidebar-brd);
+            font-size: 0.82rem; font-weight: 800;
+        }
+        .bell-item {
+            display: block; padding: 9px 12px; text-decoration: none; color: var(--text);
+            border-bottom: 1px solid var(--sidebar-brd); font-size: 0.8rem;
+        }
+        .bell-item:hover { background: rgba(16,185,129,0.1); }
+        .bell-item small { display: block; color: var(--muted); font-size: 0.72rem; margin-top: 2px; }
 
         /* ── Layout shell ── */
         .shell {
@@ -299,6 +322,28 @@
     </div>
     <div class="topbar-right">
         {% block topbar_extra %}{% endblock %}
+        <div class="bell-wrap" id="bellWrap">
+            <button type="button" class="topbar-btn" id="bellToggleBtn" onclick="toggleBellMenu(event)" title="Notifications">
+                🔔<span class="bell-badge" id="bellBadge" {% if not unread_notifications_count %}style="display:none;"{% endif %}>{{ unread_notifications_count|default:0 }}</span>
+            </button>
+            <div class="bell-menu" id="bellMenu">
+                <div class="bell-menu-head">
+                    <span>Notifications</span>
+                    <button type="button" onclick="markAllBellRead()" style="background:none;border:none;color:var(--accent);font-weight:700;font-size:0.76rem;cursor:pointer;">Mark all read</button>
+                </div>
+                <div id="bellItemsList">
+                    {% for n in recent_unread_notifications %}
+                    <a class="bell-item" href="{{ n.link_url|default:'/notifications/' }}">
+                        <strong>{{ n.title }}</strong>
+                        <small>{{ n.category }} · {{ n.created_at|date:"d M H:i" }}</small>
+                    </a>
+                    {% empty %}
+                    <div style="padding:12px; font-size:0.8rem; color:var(--muted);">No unread notifications.</div>
+                    {% endfor %}
+                </div>
+                <a href="{% url 'notifications_page' %}" style="display:block; text-align:center; padding:8px; font-size:0.78rem; font-weight:700; color:var(--accent); text-decoration:none;">View All Notifications &amp; SMS Logs →</a>
+            </div>
+        </div>
         <button class="topbar-btn" id="themeToggle" onclick="toggleTheme()" title="Toggle dark / light mode">☀️ Light</button>
         <form method="post" action="{% url 'staff_logout' %}" style="margin:0;">
             {% csrf_token %}
@@ -357,6 +402,12 @@
            class="sidebar-link {% block nav_noticeboard %}{% endblock %}"
            title="Top-Up Noticeboard">
             <span class="icon">📋</span> Noticeboard
+        </a>
+
+        <a href="{% url 'notifications_page' %}"
+           class="sidebar-link {% block nav_notifications %}{% endblock %}"
+           title="Notifications & SMS Logs">
+            <span class="icon">🔔</span> Notifications{% if unread_notifications_count %} <span class="bell-badge" id="sidebarBellBadge">{{ unread_notifications_count }}</span>{% endif %}
         </a>
 
         {% if request.user.is_superuser %}
@@ -459,6 +510,84 @@ function showToast(message, type = "info", durationMs = 4000) {
         setTimeout(() => toast.remove(), 300);
     }, durationMs);
 }
+
+/* ── Topbar Notification Bell ── */
+function toggleBellMenu(ev) {
+    if (ev) ev.stopPropagation();
+    const menu = document.getElementById("bellMenu");
+    if (menu) menu.classList.toggle("open");
+}
+document.addEventListener("click", (ev) => {
+    const wrap = document.getElementById("bellWrap");
+    const menu = document.getElementById("bellMenu");
+    if (wrap && menu && !wrap.contains(ev.target)) {
+        menu.classList.remove("open");
+    }
+});
+function getStaffCsrfToken() {
+    const inp = document.querySelector("input[name=csrfmiddlewaretoken]");
+    if (inp) return inp.value;
+    const match = document.cookie.match(/(?:^|;\s*)csrftoken=([^;]+)/);
+    return match ? decodeURIComponent(match[1]) : "";
+}
+function renderBellDropdown(data) {
+    const badge = document.getElementById("bellBadge");
+    const sideBadge = document.getElementById("sidebarBellBadge");
+    const list = document.getElementById("bellItemsList");
+    const count = Number(data.unread_count || 0);
+    if (badge) {
+        badge.textContent = String(count);
+        badge.style.display = count > 0 ? "inline-block" : "none";
+    }
+    if (sideBadge) {
+        sideBadge.textContent = String(count);
+        sideBadge.style.display = count > 0 ? "inline-block" : "none";
+    }
+    if (list && Array.isArray(data.items)) {
+        list.innerHTML = "";
+        if (!data.items.length) {
+            const empty = document.createElement("div");
+            empty.style.cssText = "padding:12px;font-size:0.8rem;color:var(--muted);";
+            empty.textContent = "No unread notifications.";
+            list.appendChild(empty);
+            return;
+        }
+        data.items.forEach((n) => {
+            const a = document.createElement("a");
+            a.className = "bell-item";
+            a.href = n.link_url || "/notifications/";
+            const strong = document.createElement("strong");
+            strong.textContent = n.title;
+            const small = document.createElement("small");
+            small.textContent = `${n.category} · ${n.time}`;
+            a.appendChild(strong);
+            a.appendChild(small);
+            list.appendChild(a);
+        });
+    }
+}
+async function markAllBellRead() {
+    try {
+        const res = await fetch("{% url 'mark_notifications_read_api' %}", {
+            method: "POST",
+            headers: {
+                "Content-Type": "application/json",
+                "X-CSRFToken": getStaffCsrfToken(),
+            },
+            body: "{}",
+        });
+        if (res.ok) {
+            renderBellDropdown({ unread_count: 0, items: [] });
+        }
+    } catch (_) {}
+}
+setInterval(async () => {
+    if (document.hidden) return;
+    try {
+        const res = await fetch("{% url 'notifications_unread_api' %}");
+        if (res.ok) renderBellDropdown(await res.json());
+    } catch (_) {}
+}, 60 * 1000);
 </script>
 {% include "wallet/_ug_validators.html" %}
 {% block extra_script %}{% endblock %}

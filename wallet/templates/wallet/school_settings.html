@@ -69,6 +69,15 @@
                 <label for="low_balance_threshold">Low-Balance Parent SMS Alert Threshold (UGX, 0 = off)</label>
                 <input id="low_balance_threshold" name="low_balance_threshold" type="number" min="0" step="100" required value="{{ target_school.low_balance_threshold|floatformat:0 }}">
 
+                <div style="margin:12px 0; padding:10px 12px; border:1px solid var(--sidebar-brd); border-radius:8px;">
+                    <label style="display:flex; align-items:center; gap:8px; margin:0 0 8px; cursor:pointer;">
+                        <input type="checkbox" name="sms_on_purchase" {% if target_school.sms_on_purchase %}checked{% endif %} style="width:auto;">
+                        <span>Send Parent SMS receipt on Canteen purchases</span>
+                    </label>
+                    <label for="sms_purchase_min_amount" style="margin:6px 0 4px; font-size:0.82rem;">Minimum Purchase UGX to trigger SMS (0 = notify on every purchase)</label>
+                    <input id="sms_purchase_min_amount" name="sms_purchase_min_amount" type="number" min="0" step="100" value="{{ target_school.sms_purchase_min_amount|floatformat:0 }}">
+                </div>
+
                 <label for="settlement_account_details">School Bank / Settlement Details</label>
                 <input id="settlement_account_details" name="settlement_account_details" value="{{ target_school.settlement_account_details }}" placeholder="e.g. Stanbic Bank - 90300...">
 

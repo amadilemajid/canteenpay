@@ -182,7 +182,7 @@ def approve_onboarding_request(req, reviewer, *, request=None, review_notes: str
 
 
 def decline_onboarding_request(req, reviewer, *, review_notes: str = ""):
-    """Declines a SchoolOnboardingRequest with optional notes and logs AuditLog."""
+    """Declines a SchoolOnboardingRequest with optional notes, emails contact, and logs AuditLog."""
     from .models import AuditLog
 
     req.status = "DECLINED"
@@ -193,6 +193,21 @@ def decline_onboarding_request(req, reviewer, *, review_notes: str = ""):
         req.review_notes = review_notes[:1000]
         update_fields.append("review_notes")
     req.save(update_fields=update_fields)
+    if req.contact_email:
+        reason_line = f"\nReviewer Notes: {review_notes}\n" if review_notes else "\n"
+        send_mail(
+            subject=f"CanteenPay Uganda — Update on {req.school_name} Onboarding",
+            message=(
+                f"Hello {req.contact_name},\n\n"
+                f"Your school onboarding application for {req.school_name} could not be approved at this stage.\n"
+                f"{reason_line}\n"
+                f"You may submit an updated application with verified details at any time.\n\n"
+                f"Thank you,\nCanteenPay Uganda Onboarding Team"
+            ),
+            from_email=getattr(settings, "DEFAULT_FROM_EMAIL", "noreply@canteenpay.ug"),
+            recipient_list=[req.contact_email],
+            fail_silently=True,
+        )
     AuditLog.objects.create(
         actor=reviewer,
         action="KYC_DECLINED",

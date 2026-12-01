@@ -72,6 +72,13 @@
         <div class="bal-num" id="walletBal"></div>
         <div id="limitLine" style="font-size:0.84rem; font-weight:600;"></div>
         <div id="freezeBadge" class="freeze-badge freeze-off">Card Status: Active</div>
+        <div style="display:flex; justify-content:space-between; align-items:center; gap:8px; flex-wrap:wrap; margin-top:10px;">
+            <strong style="font-size:0.86rem;">Recent Activity</strong>
+            <div style="display:flex; gap:6px; flex-wrap:wrap;">
+                <button type="button" id="toggleStatementBtn" onclick="toggleFullStatement()" style="display:none; padding:4px 9px; font-size:0.76rem; font-weight:700; border-radius:6px; border:1px solid #94a3b8; background:transparent; color:inherit; cursor:pointer;">Show Full History</button>
+                <button type="button" id="downloadCsvBtn" onclick="downloadParentStatementCsv()" style="display:none; padding:4px 9px; font-size:0.76rem; font-weight:700; border-radius:6px; border:1px solid #059669; background:#059669; color:#fff; cursor:pointer;">⬇ Statement CSV</button>
+            </div>
+        </div>
         <div class="activity-list" id="activityList"></div>
 
         <div class="controls-box" id="parentControlsBox">
@@ -128,6 +135,75 @@ function getCookie(name) {
 }
 
 let activeSession = { regNo: "", pin: "" };
+let fullActivityRows = [];
+let showAllActivity = false;
+
+function renderActivityList() {
+    const listEl = document.getElementById("activityList");
+    const toggleBtn = document.getElementById("toggleStatementBtn");
+    const csvBtn = document.getElementById("downloadCsvBtn");
+    listEl.innerHTML = "";
+    if (!fullActivityRows.length) {
+        const empty = document.createElement("div");
+        empty.className = "act-row";
+        empty.textContent = "No recent transactions recorded yet.";
+        listEl.appendChild(empty);
+        if (toggleBtn) toggleBtn.style.display = "none";
+        if (csvBtn) csvBtn.style.display = "none";
+        return;
+    }
+    if (csvBtn) csvBtn.style.display = "inline-block";
+    if (toggleBtn) {
+        if (fullActivityRows.length > 8) {
+            toggleBtn.style.display = "inline-block";
+            toggleBtn.textContent = showAllActivity ? "Show Latest 8" : `Show Full History (${fullActivityRows.length})`;
+        } else {
+            toggleBtn.style.display = "none";
+        }
+    }
+    const visible = showAllActivity ? fullActivityRows : fullActivityRows.slice(0, 8);
+    visible.forEach((act) => {
+        const row = document.createElement("div");
+        row.className = "act-row";
+        const left = document.createElement("div");
+        const strong = document.createElement("strong");
+        strong.textContent = act.title;
+        const sub = document.createElement("div");
+        sub.style.cssText = "font-size:0.75rem; color:var(--muted);";
+        sub.textContent = `${act.time} · Ref ${act.ref}`;
+        left.appendChild(strong);
+        left.appendChild(sub);
+        const right = document.createElement("div");
+        right.className = `act-amt ${String(act.amount).startsWith("+") ? "plus" : "minus"}`;
+        right.textContent = `UGX ${act.amount}`;
+        row.appendChild(left);
+        row.appendChild(right);
+        listEl.appendChild(row);
+    });
+}
+
+function toggleFullStatement() {
+    showAllActivity = !showAllActivity;
+    renderActivityList();
+}
+
+function downloadParentStatementCsv() {
+    if (!fullActivityRows.length) return;
+    const esc = (v) => `"${String(v || "").replace(/"/g, '""')}"`;
+    const lines = [["Date/Time", "Type", "Description", "Amount (UGX)", "Reference"].map(esc).join(",")];
+    fullActivityRows.forEach((a) => {
+        lines.push([a.time, a.kind, a.title, String(a.amount).replace(/,/g, ""), a.ref].map(esc).join(","));
+    });
+    const blob = new Blob([lines.join("\n")], { type: "text/csv;charset=utf-8;" });
+    const url = URL.createObjectURL(blob);
+    const link = document.createElement("a");
+    link.href = url;
+    link.download = `canteenpay-statement-${activeSession.regNo || "student"}.csv`;
+    document.body.appendChild(link);
+    link.click();
+    link.remove();
+    URL.revokeObjectURL(url);
+}
 
 function syncSelectValue(selectId, customVal) {
     const sel = document.getElementById(selectId);
@@ -195,34 +271,9 @@ async function checkWalletBalance() {
         syncSelectValue("lowBalSelect", data.low_balance_threshold_custom);
         updateFreezeBadge(Boolean(data.parent_frozen));
 
-        const listEl = document.getElementById("activityList");
-        listEl.innerHTML = "";
-        const items = data.recent_activity || [];
-        if (!items.length) {
-            const empty = document.createElement("div");
-            empty.className = "act-row";
-            empty.textContent = "No recent transactions recorded yet.";
-            listEl.appendChild(empty);
-        } else {
-            items.forEach((act) => {
-                const row = document.createElement("div");
-                row.className = "act-row";
-                const left = document.createElement("div");
-                const strong = document.createElement("strong");
-                strong.textContent = act.title;
-                const sub = document.createElement("div");
-                sub.style.cssText = "font-size:0.75rem; color:var(--muted);";
-                sub.textContent = `${act.time} · Ref ${act.ref}`;
-                left.appendChild(strong);
-                left.appendChild(sub);
-                const right = document.createElement("div");
-                right.className = `act-amt ${String(act.amount).startsWith("+") ? "plus" : "minus"}`;
-                right.textContent = `UGX ${act.amount}`;
-                row.appendChild(left);
-                row.appendChild(right);
-                listEl.appendChild(row);
-            });
-        }
+        fullActivityRows = data.full_activity || data.recent_activity || [];
+        showAllActivity = false;
+        renderActivityList();
         summaryBox.style.display = "block";
         document.getElementById("pin").value = "";
     } catch (_) {

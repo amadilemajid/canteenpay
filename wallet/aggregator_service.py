@@ -8,6 +8,7 @@ from django.db import transaction
 from django.utils import timezone
 
 from .models import Student, WalletTopUp
+from .notification_service import notify_school
 from .sms_service import send_topup_receipt_sms
 
 logger = logging.getLogger(__name__)
@@ -167,17 +168,36 @@ def verify_and_credit_flw_topup(reference_id):
             short_ref = str(topup.momo_reference_id)[:8].upper()
             parent_phone = student.parent_phone
             student_name = student.full_name
+            student_code = student.student_reg_no
+            school_obj = student.school
             amount_str = str(topup.amount)
+            amount_int = int(topup.amount)
             new_balance_str = str(student.wallet_balance)
-            transaction.on_commit(
-                lambda: send_topup_receipt_sms(
+
+            def _after_topup_credited():
+                send_topup_receipt_sms(
                     parent_phone=parent_phone,
                     student_name=student_name,
                     amount_credited=amount_str,
                     new_balance=new_balance_str,
                     tx_ref=short_ref,
+                    school=school_obj,
+                    student=student,
                 )
-            )
+                notify_school(
+                    school_obj,
+                    category="TOPUP",
+                    title=f"Parent Top-Up: UGX {amount_int:,} ({student_name})",
+                    body=(
+                        f"Mobile Money deposit credited to {student_name} ({student_code}) "
+                        f"for UGX {amount_int:,}. New balance: UGX {int(Decimal(new_balance_str)):,}. "
+                        f"Ref: {short_ref}."
+                    ),
+                    link_url="/report/noticeboard/",
+                    target_role="BURSAR_HEAD",
+                )
+
+            transaction.on_commit(_after_topup_credited)
             return "CREDITED", topup, student
 
         if flw_check.get("status") == "success" and tx_data.get("status") == "failed":

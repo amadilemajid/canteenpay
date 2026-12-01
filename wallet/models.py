@@ -36,6 +36,16 @@ class School(models.Model):
         default=Decimal("2000.00"),
         help_text="Send a low-balance SMS alert when a student's balance drops at or below this UGX amount (0 disables).",
     )
+    sms_on_purchase = models.BooleanField(
+        default=True,
+        help_text="Send SMS receipts to parents after canteen purchases.",
+    )
+    sms_purchase_min_amount = models.DecimalField(
+        max_digits=10,
+        decimal_places=2,
+        default=Decimal("0.00"),
+        help_text="Only send purchase SMS when order amount reaches at least this UGX threshold (0 = every purchase).",
+    )
     created_at = models.DateTimeField(auto_now_add=True)
 
     def save(self, *args, **kwargs):
@@ -244,20 +254,38 @@ class CanteenRefund(models.Model):
 
             parent_phone = student.parent_phone
             student_name = student.full_name
+            student_reg = student.student_reg_no
+            school_obj = student.school
             refund_amount_str = str(self.amount)
+            refund_int = int(self.amount)
             new_balance_str = str(student.wallet_balance)
             reason_copy = self.reason
             order_ref = str(self.order_id)[:8].upper()
-            transaction.on_commit(
-                lambda: send_refund_receipt_sms(
+
+            def _after_refund():
+                send_refund_receipt_sms(
                     parent_phone=parent_phone,
                     student_name=student_name,
                     amount_refunded=refund_amount_str,
                     new_balance=new_balance_str,
                     reason=reason_copy,
                     order_ref=order_ref,
+                    school=school_obj,
+                    student=student,
                 )
-            )
+                Notification.objects.create(
+                    school=school_obj,
+                    target_role="BURSAR_HEAD",
+                    category="REFUND",
+                    title=f"Refund Issued: UGX {refund_int:,} ({student_name})",
+                    body=(
+                        f"Refunded UGX {refund_int:,} for {student_name} ({student_reg}), "
+                        f"order {order_ref}. Reason: {reason_copy or '—'}"
+                    ),
+                    link_url="/report/daily/",
+                )
+
+            transaction.on_commit(_after_refund)
 
     def __str__(self):
         return f"Refund {self.order.student.student_reg_no} - UGX {self.amount}"
@@ -304,7 +332,10 @@ class BursarCashTopUp(models.Model):
 
             parent_phone = student.parent_phone
             student_name = student.full_name
+            student_reg = student.student_reg_no
+            school_obj = student.school
             amount_str = str(self.amount)
+            amount_int = int(self.amount)
             receipt_note_copy = self.receipt_note
             new_balance_str = str(student.wallet_balance)
             recorded_by = (
@@ -313,8 +344,9 @@ class BursarCashTopUp(models.Model):
                 else ""
             )
             cash_ref = f"CASH-{str(self.id)[:8].upper()}"
-            transaction.on_commit(
-                lambda: send_cash_topup_receipt_sms(
+
+            def _after_cash():
+                send_cash_topup_receipt_sms(
                     parent_phone=parent_phone,
                     student_name=student_name,
                     amount_deposited=amount_str,
@@ -322,8 +354,23 @@ class BursarCashTopUp(models.Model):
                     new_balance=new_balance_str,
                     recorded_by=recorded_by,
                     tx_ref=cash_ref,
+                    school=school_obj,
+                    student=student,
                 )
-            )
+                by_label = f" by {recorded_by}" if recorded_by else ""
+                Notification.objects.create(
+                    school=school_obj,
+                    target_role="HEADTEACHER",
+                    category="CASH_TOPUP",
+                    title=f"Cash Deposit: UGX {amount_int:,} ({student_name})",
+                    body=(
+                        f"{student_name} ({student_reg}) received UGX {amount_int:,} "
+                        f"at the bursar desk{by_label}. Ref: {cash_ref}."
+                    ),
+                    link_url="/report/daily/",
+                )
+
+            transaction.on_commit(_after_cash)
 
     def __str__(self):
         return f"Cash {self.student.student_reg_no} - UGX {self.amount}"
@@ -487,3 +534,106 @@ class AuditLog(models.Model):
 
     def __str__(self):
         return f"{self.action} ({self.target_ref or '-'})"
+
+
+class Notification(models.Model):
+    """In-app operational notification for school staff and platform superusers."""
+
+    TARGET_ROLE_CHOICES = [
+        ("ALL_SCHOOL", "All School Staff"),
+        ("BURSAR_HEAD", "Bursar & Headteacher"),
+        ("HEADTEACHER", "Headteacher Only"),
+        ("PLATFORM_ADMIN", "Platform Admin"),
+    ]
+    CATEGORY_CHOICES = [
+        ("TOPUP", "Mobile Money Top-Up"),
+        ("CASH_TOPUP", "Bursar Cash Deposit"),
+        ("REFUND", "Order Refund"),
+        ("PIN_LOCKOUT", "PIN Security Lockout"),
+        ("WALLET_CONTROL", "Parent Wallet Control"),
+        ("KYC_SUBMITTED", "New School KYC"),
+        ("KYC_STAGE2", "Stage 2 Bank/Licence"),
+        ("SYSTEM", "System Alert"),
+    ]
+
+    id = models.UUIDField(primary_key=True, default=uuid.uuid4, editable=False)
+    school = models.ForeignKey(
+        School,
+        null=True,
+        blank=True,
+        on_delete=models.CASCADE,
+        related_name="notifications",
+        help_text="Null for platform-wide superuser notifications.",
+    )
+    target_role = models.CharField(
+        max_length=24, choices=TARGET_ROLE_CHOICES, default="BURSAR_HEAD"
+    )
+    category = models.CharField(
+        max_length=24, choices=CATEGORY_CHOICES, default="SYSTEM"
+    )
+    title = models.CharField(max_length=140)
+    body = models.TextField(blank=True, default="")
+    link_url = models.CharField(max_length=240, blank=True, default="")
+    created_at = models.DateTimeField(auto_now_add=True)
+
+    class Meta:
+        ordering = ["-created_at"]
+
+    def __str__(self):
+        return f"[{self.category}] {self.title}"
+
+
+class NotificationRead(models.Model):
+    """Tracks per-user read status so multi-staff schools do not dismiss alerts for each other."""
+
+    notification = models.ForeignKey(
+        Notification, on_delete=models.CASCADE, related_name="reads"
+    )
+    user = models.ForeignKey(
+        settings.AUTH_USER_MODEL,
+        on_delete=models.CASCADE,
+        related_name="notification_reads",
+    )
+    read_at = models.DateTimeField(auto_now_add=True)
+
+    class Meta:
+        unique_together = [("notification", "user")]
+
+
+class SmsDeliveryLog(models.Model):
+    """Audit log of every outbound SMS attempt (SENT / FAILED / SKIPPED) for troubleshooting & cost tracking."""
+
+    STATUS_CHOICES = [
+        ("SENT", "Sent"),
+        ("FAILED", "Failed"),
+        ("SKIPPED", "Skipped (Dev/Unconfigured)"),
+    ]
+
+    id = models.UUIDField(primary_key=True, default=uuid.uuid4, editable=False)
+    school = models.ForeignKey(
+        School,
+        null=True,
+        blank=True,
+        on_delete=models.SET_NULL,
+        related_name="sms_logs",
+    )
+    student = models.ForeignKey(
+        Student,
+        null=True,
+        blank=True,
+        on_delete=models.SET_NULL,
+        related_name="sms_logs",
+    )
+    event_type = models.CharField(max_length=40, default="GENERAL")
+    recipient_phone = models.CharField(max_length=32)
+    message = models.TextField()
+    mode = models.CharField(max_length=20, default="LOCAL")
+    status = models.CharField(max_length=20, choices=STATUS_CHOICES, default="SENT")
+    provider_response = models.TextField(blank=True, default="")
+    created_at = models.DateTimeField(auto_now_add=True)
+
+    class Meta:
+        ordering = ["-created_at"]
+
+    def __str__(self):
+        return f"{self.event_type} -> {self.recipient_phone} ({self.status})"

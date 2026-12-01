@@ -20,6 +20,7 @@ from django.contrib.auth.decorators import login_required
 from django.contrib.auth.hashers import check_password, make_password
 from django.core.cache import cache
 from django.core.exceptions import ValidationError
+from django.core.mail import send_mail
 from django.core.paginator import Paginator
 from django.core.validators import validate_email
 from django.db import IntegrityError, connection, transaction
@@ -38,7 +39,13 @@ from .aggregator_service import (
     reconcile_pending_topups,
     verify_and_credit_flw_topup,
 )
-from .import_service import build_pin_slip, format_4digit_pin, import_students_csv, mint_pin
+from .import_service import (
+    build_pin_slip,
+    format_4digit_pin,
+    import_students_csv,
+    mint_pin,
+    preview_students_csv,
+)
 from .kyc_service import (
     approve_onboarding_request,
     decline_onboarding_request,
@@ -52,11 +59,20 @@ from .models import (
     CanteenMenuItem,
     CanteenOrder,
     CanteenRefund,
+    Notification,
     School,
     SchoolOnboardingRequest,
+    SmsDeliveryLog,
     StaffProfile,
     Student,
     WalletTopUp,
+)
+from .notification_service import (
+    mark_notifications_read,
+    notify_platform_admins,
+    notify_school,
+    unread_notifications_for_user,
+    visible_notifications_for_user,
 )
 from .sms_service import (
     is_at_configured,
@@ -66,6 +82,7 @@ from .sms_service import (
     send_low_balance_alert_sms,
     send_pin_lockout_alert_sms,
     send_school_otp_sms,
+    send_wallet_control_sms,
     send_welcome_pin_sms,
 )
 
@@ -290,9 +307,29 @@ def _verify_pin_or_lockout(student: Student, raw_pin: str):
             parent_phone = student.parent_phone
             student_name = student.full_name
             code = student.student_reg_no
-            transaction.on_commit(
-                lambda: send_pin_lockout_alert_sms(parent_phone, student_name, code)
-            )
+            school_obj = student.school
+
+            def _after_pin_lockout():
+                send_pin_lockout_alert_sms(
+                    parent_phone,
+                    student_name,
+                    code,
+                    school=school_obj,
+                    student=student,
+                )
+                notify_school(
+                    school_obj,
+                    category="PIN_LOCKOUT",
+                    title=f"PIN Locked: {student_name} ({code})",
+                    body=(
+                        f"{student_name} ({code}) reached 5 failed PIN attempts "
+                        f"and is locked for 15 minutes."
+                    ),
+                    link_url=f"/report/cards/?q={code}",
+                    target_role="BURSAR_HEAD",
+                )
+
+            transaction.on_commit(_after_pin_lockout)
             return JsonResponse(
                 {"error": "PIN locked after 5 wrong attempts. Try again in 15 minutes."},
                 status=423,
@@ -455,6 +492,11 @@ def canteen_checkout(request):
             parent_phone = student.parent_phone
             student_name = student.full_name
             student_code = student.student_reg_no
+            school_obj = student.school
+            send_purchase_sms = bool(
+                school_obj.sms_on_purchase
+                and order.amount >= (school_obj.sms_purchase_min_amount or Decimal("0.00"))
+            )
             amount_str = str(order.amount)
             items_copy = order.items_note
             new_balance_str = str(student.wallet_balance)
@@ -462,14 +504,17 @@ def canteen_checkout(request):
             threshold_str = str(threshold)
 
             def _after_checkout_sms():
-                send_canteen_purchase_sms(
-                    parent_phone=parent_phone,
-                    student_name=student_name,
-                    amount_spent=amount_str,
-                    items_note=items_copy,
-                    new_balance=new_balance_str,
-                    order_ref=order_ref,
-                )
+                if send_purchase_sms:
+                    send_canteen_purchase_sms(
+                        parent_phone=parent_phone,
+                        student_name=student_name,
+                        amount_spent=amount_str,
+                        items_note=items_copy,
+                        new_balance=new_balance_str,
+                        order_ref=order_ref,
+                        school=school_obj,
+                        student=student,
+                    )
                 if send_low_bal:
                     send_low_balance_alert_sms(
                         parent_phone=parent_phone,
@@ -477,6 +522,8 @@ def canteen_checkout(request):
                         code=student_code,
                         current_balance=new_balance_str,
                         threshold=threshold_str,
+                        school=school_obj,
+                        student=student,
                     )
 
             transaction.on_commit(_after_checkout_sms)
@@ -1082,6 +1129,8 @@ def _handle_manage_students_post(request, scoped_school):
                 class_stream=student.class_stream,
                 code=student.student_reg_no,
                 pin=pin,
+                school=target_school,
+                student=student,
             )
         _log_audit(
             request,
@@ -1127,6 +1176,8 @@ def _handle_manage_students_post(request, scoped_school):
                 class_stream=student.class_stream,
                 code=student.student_reg_no,
                 pin=new_pin,
+                school=student.school,
+                student=student,
             )
         _log_audit(
             request,
@@ -1168,6 +1219,7 @@ def _handle_manage_students_post(request, scoped_school):
             messages.error(request, f"Daily spend limit: {limit_err}")
             return redirect("/report/cards/")
 
+        prev_frozen = student.parent_frozen
         student.full_name = full_name
         student.class_stream = class_stream
         student.parent_phone = normalized_phone
@@ -1178,6 +1230,16 @@ def _handle_manage_students_post(request, scoped_school):
             student.failed_pin_attempts = 0
             student.pin_locked_until = None
         student.save()
+        if prev_frozen != student.parent_frozen and is_valid_phone(student.parent_phone):
+            state_txt = "FROZEN by school bursar" if student.parent_frozen else "UNFROZEN by school bursar"
+            send_wallet_control_sms(
+                student.parent_phone,
+                student.full_name,
+                student.student_reg_no,
+                state_txt,
+                school=student.school,
+                student=student,
+            )
         _log_audit(
             request,
             "STUDENT_UPDATED",
@@ -1338,7 +1400,7 @@ def parent_balance_lookup(request):
             remaining_daily = max(daily_limit - spent_today, Decimal("0.00"))
 
         activity = []
-        for order in CanteenOrder.objects.filter(student=student).order_by("-created_at")[:10]:
+        for order in CanteenOrder.objects.filter(student=student).order_by("-created_at")[:50]:
             activity.append(
                 (
                     order.created_at,
@@ -1351,7 +1413,20 @@ def parent_balance_lookup(request):
                     },
                 )
             )
-        for topup in WalletTopUp.objects.filter(student=student, status="SUCCESSFUL").order_by("-created_at")[:10]:
+        for refund in CanteenRefund.objects.filter(order__student=student).order_by("-created_at")[:50]:
+            activity.append(
+                (
+                    refund.created_at,
+                    {
+                        "kind": "REFUND",
+                        "title": f"Refund: {refund.reason}" if refund.reason else "Order Refund",
+                        "amount": f"+{int(refund.amount):,}",
+                        "time": timezone.localtime(refund.created_at).strftime("%d %b %H:%M"),
+                        "ref": str(refund.order_id)[:8].upper(),
+                    },
+                )
+            )
+        for topup in WalletTopUp.objects.filter(student=student, status="SUCCESSFUL").order_by("-created_at")[:50]:
             activity.append(
                 (
                     topup.created_at,
@@ -1364,7 +1439,7 @@ def parent_balance_lookup(request):
                     },
                 )
             )
-        for cash in BursarCashTopUp.objects.filter(student=student).order_by("-created_at")[:10]:
+        for cash in BursarCashTopUp.objects.filter(student=student).order_by("-created_at")[:50]:
             activity.append(
                 (
                     cash.created_at,
@@ -1402,6 +1477,7 @@ def parent_balance_lookup(request):
                 "spent_today": str(spent_today),
                 "remaining_daily_limit": str(remaining_daily),
                 "recent_activity": [item for _, item in activity[:10]],
+                "full_activity": [item for _, item in activity[:50]],
             },
             status=200,
         )
@@ -1487,20 +1563,28 @@ def parent_wallet_settings(request):
                 return pin_error
 
             update_fields = []
+            changes_summary = []
             if "daily_spend_limit" in data:
                 student.daily_spend_limit = daily_limit_val
                 update_fields.append("daily_spend_limit")
+                changes_summary.append(
+                    f"Daily limit: UGX {int(daily_limit_val):,}" if daily_limit_val is not None else "Daily limit: School default"
+                )
             if "low_balance_threshold" in data:
                 student.low_balance_threshold = low_bal_val
                 update_fields.append("low_balance_threshold")
                 if student.maybe_reset_low_balance_flag():
                     update_fields.append("low_balance_alert_sent")
             if "parent_frozen" in data:
-                student.parent_frozen = bool(data.get("parent_frozen"))
+                new_frozen = bool(data.get("parent_frozen"))
+                if new_frozen != student.parent_frozen:
+                    changes_summary.append("Wallet FROZEN" if new_frozen else "Wallet UNFROZEN")
+                student.parent_frozen = new_frozen
                 update_fields.append("parent_frozen")
             if new_pin:
                 student.set_pin(new_pin)
                 update_fields.append("pin_hash")
+                changes_summary.append("PIN changed")
 
             if update_fields:
                 student.save(update_fields=update_fields)
@@ -1511,6 +1595,33 @@ def parent_wallet_settings(request):
                     target_ref=student.student_reg_no,
                     details=f"Updated fields: {', '.join(update_fields)}",
                 )
+                if changes_summary:
+                    summary_txt = ", ".join(changes_summary)
+                    p_phone = student.parent_phone
+                    s_name = student.full_name
+                    s_code = student.student_reg_no
+                    s_school = student.school
+
+                    def _after_parent_ctrl():
+                        notify_school(
+                            s_school,
+                            category="WALLET_CONTROL",
+                            title=f"Parent Wallet Control: {s_name} ({s_code})",
+                            body=f"Parent updated wallet via portal: {summary_txt}.",
+                            link_url=f"/report/cards/?q={s_code}",
+                            target_role="ALL_SCHOOL",
+                        )
+                        if is_valid_phone(p_phone):
+                            send_wallet_control_sms(
+                                p_phone,
+                                s_name,
+                                s_code,
+                                summary_txt,
+                                school=s_school,
+                                student=student,
+                            )
+
+                    transaction.on_commit(_after_parent_ctrl)
 
             today = timezone.localdate()
             spent_today = _student_net_spent_today(student, today)
@@ -1805,6 +1916,24 @@ def school_register_page(request):
                         details=(
                             f"School: {req_obj.school_name}, MoE: {req_obj.moe_reg_no}, "
                             f"NIN status: {req_obj.nin_verification_status}"
+                        ),
+                    )
+                    notify_platform_admins(
+                        category="KYC_SUBMITTED",
+                        title=f"New School KYC: {req_obj.school_name} ({req_obj.district})",
+                        body=(
+                            f"{req_obj.contact_name} ({req_obj.contact_role}) submitted Stage 1 KYC. "
+                            f"MoE: {req_obj.moe_reg_no}, Phone: {req_obj.contact_phone} (Ref: {submitted_ref})."
+                        ),
+                        link_url="/platform/onboarding/?status=PENDING",
+                        email_subject=f"CanteenPay KYC Alert: {req_obj.school_name} Applied",
+                        email_body=(
+                            f"A new school onboarding request was submitted.\n\n"
+                            f"School: {req_obj.school_name} ({req_obj.district})\n"
+                            f"MoE/EMIS: {req_obj.moe_reg_no}\n"
+                            f"Contact: {req_obj.contact_name} ({req_obj.contact_phone})\n"
+                            f"Reference: {submitted_ref}\n\n"
+                            f"Review at: {request.build_absolute_uri('/platform/onboarding/?status=PENDING')}"
                         ),
                     )
                     form_data = {}
@@ -2303,40 +2432,65 @@ def bursar_import_students(request):
         else School.objects.order_by("name")
     )
 
+    preview_result = None
+    preview_csv_payload = ""
+    preview_school_id = ""
+
     if request.method == "POST":
+        action = (request.POST.get("action") or "import").strip().lower()
         school_id = (request.POST.get("school_id") or "").strip()
         school = scoped_school or School.objects.filter(pk=school_id).first()
         csv_upload = request.FILES.get("csv_file")
+        raw_csv_text = request.POST.get("csv_payload") or ""
         if school is None:
             messages.error(request, "Please select a valid school.")
-        elif csv_upload is None:
+        elif csv_upload is None and not raw_csv_text:
             messages.error(request, "Please choose a CSV file to upload.")
         else:
-            try:
-                decoded = csv_upload.read().decode("utf-8-sig")
-            except UnicodeDecodeError:
-                messages.error(request, "Could not read file as UTF-8 CSV.")
+            decoded = None
+            if csv_upload is not None:
+                try:
+                    decoded = csv_upload.read().decode("utf-8-sig")
+                except UnicodeDecodeError:
+                    messages.error(request, "Could not read file as UTF-8 CSV.")
             else:
-                result = import_students_csv(
-                    school, decoded, send_sms_fn=send_welcome_pin_sms
-                )
-                if result["header_error"]:
-                    messages.error(request, result["header_error"])
-                else:
-                    return render(
-                        request,
-                        "wallet/pin_slip.html",
-                        {
-                            "title": "One-Time Take-Home PIN Slips",
-                            "slips": result["slips"],
-                            "errors": result["errors"],
-                            "created_count": result["created_count"],
-                            "updated_count": result["updated_count"],
-                            "single": False,
-                            "back_url": "/report/import-students/",
-                            "back_label": "Back to Bursar CSV Import",
-                        },
+                decoded = raw_csv_text
+
+            if decoded is not None:
+                if action == "preview":
+                    preview = preview_students_csv(
+                        school,
+                        decoded,
+                        phone_validator=_validate_ug_phone,
+                        network_detector=detect_ug_network,
                     )
+                    if preview["header_error"]:
+                        messages.error(request, preview["header_error"])
+                    else:
+                        preview_result = preview
+                        preview_csv_payload = decoded
+                        preview_school_id = str(school.pk)
+                else:
+                    result = import_students_csv(
+                        school, decoded, send_sms_fn=send_welcome_pin_sms
+                    )
+                    if result["header_error"]:
+                        messages.error(request, result["header_error"])
+                    else:
+                        return render(
+                            request,
+                            "wallet/pin_slip.html",
+                            {
+                                "title": "One-Time Take-Home PIN Slips",
+                                "slips": result["slips"],
+                                "errors": result["errors"],
+                                "created_count": result["created_count"],
+                                "updated_count": result["updated_count"],
+                                "single": False,
+                                "back_url": "/report/import-students/",
+                                "back_label": "Back to Bursar CSV Import",
+                            },
+                        )
 
     return render(
         request,
@@ -2344,6 +2498,9 @@ def bursar_import_students(request):
         {
             "scoped_school": scoped_school,
             "schools": schools,
+            "preview_result": preview_result,
+            "preview_csv_payload": preview_csv_payload,
+            "preview_school_id": preview_school_id,
         },
     )
 
@@ -2524,6 +2681,36 @@ def school_stage2_page(request, token: str):
                 target_ref=str(req_obj.id)[:8].upper(),
                 details=f"Submitted Stage 2 settlement bank details ({bank_name}) for {req_obj.school_name}.",
             )
+            notify_platform_admins(
+                category="KYC_STAGE2",
+                title=f"Stage 2 KYC Ready: {req_obj.school_name}",
+                body=(
+                    f"{req_obj.school_name} uploaded bank/licence documents "
+                    f"({bank_name} — {bank_account_number}). Ready to configure Flutterwave subaccount."
+                ),
+                link_url="/platform/onboarding/?status=APPROVED",
+                email_subject=f"CanteenPay Stage 2 KYC Submitted: {req_obj.school_name}",
+                email_body=(
+                    f"{req_obj.school_name} completed Stage 2 bank & licence submission.\n\n"
+                    f"Bank: {bank_name} ({bank_branch or 'Main'})\n"
+                    f"Account: {bank_account_name} / {bank_account_number}\n"
+                    f"Review at: {request.build_absolute_uri('/platform/onboarding/?status=APPROVED')}"
+                ),
+            )
+            if req_obj.contact_email:
+                send_mail(
+                    subject=f"CanteenPay Uganda — Stage 2 Documents Received ({req_obj.school_name})",
+                    message=(
+                        f"Hello {req_obj.contact_name},\n\n"
+                        f"We have received your Stage 2 settlement bank details ({bank_name} — {bank_account_number}) "
+                        f"and KYC documents for {req_obj.school_name}.\n\n"
+                        f"Our team is finalizing your Flutterwave split settlement subaccount and will confirm once live.\n\n"
+                        f"Thank you,\nCanteenPay Uganda"
+                    ),
+                    from_email=getattr(settings, "DEFAULT_FROM_EMAIL", "noreply@canteenpay.ug"),
+                    recipient_list=[req_obj.contact_email],
+                    fail_silently=True,
+                )
             completed = True
 
     return render(
@@ -2574,6 +2761,14 @@ def school_settings_page(request):
             low_val, low_err = _parse_optional_ugx(
                 request.POST.get("low_balance_threshold") or "", allow_zero=True
             )
+            sms_min_val, sms_min_err = _parse_optional_ugx(
+                request.POST.get("sms_purchase_min_amount") or "0", allow_zero=True
+            )
+            sms_on_purchase = (request.POST.get("sms_on_purchase") or "").strip().lower() in {
+                "on",
+                "true",
+                "1",
+            }
             settlement = (request.POST.get("settlement_account_details") or "").strip()[:200]
             momo_code = (request.POST.get("momo_merchant_code") or "").strip()[:50]
 
@@ -2581,15 +2776,21 @@ def school_settings_page(request):
                 messages.error(request, daily_err or "Enter a valid school daily spend limit.")
             elif low_val is None or low_err:
                 messages.error(request, low_err or "Enter a valid low-balance threshold (0 disables).")
+            elif sms_min_val is None or sms_min_err:
+                messages.error(request, sms_min_err or "Enter a valid minimum UGX for purchase SMS (0 = all).")
             else:
                 target_school.daily_spend_limit = daily_val
                 target_school.low_balance_threshold = low_val
+                target_school.sms_on_purchase = sms_on_purchase
+                target_school.sms_purchase_min_amount = sms_min_val
                 target_school.settlement_account_details = settlement
                 target_school.momo_merchant_code = momo_code
                 target_school.save(
                     update_fields=[
                         "daily_spend_limit",
                         "low_balance_threshold",
+                        "sms_on_purchase",
+                        "sms_purchase_min_amount",
                         "settlement_account_details",
                         "momo_merchant_code",
                     ]
@@ -2600,7 +2801,8 @@ def school_settings_page(request):
                     school=target_school,
                     target_ref=target_school.code_prefix,
                     details=(
-                        f"Daily limit UGX {int(daily_val)}, low-bal UGX {int(low_val)}."
+                        f"Daily limit UGX {int(daily_val)}, low-bal UGX {int(low_val)}, "
+                        f"purchase SMS={sms_on_purchase} (min UGX {int(sms_min_val)})."
                     ),
                 )
                 messages.success(request, f"Saved settings for {target_school.name}.")
@@ -2982,3 +3184,96 @@ def platform_onboarding_page(request):
             "counts": counts,
         },
     )
+
+
+# ─── In-App Notification Bell & SMS Delivery Log ─────────────────────────────
+
+@staff_member_required(login_url="/staff/login/")
+def notifications_page(request):
+    """In-app notification inbox & SMS delivery log scoped to the logged-in staff account."""
+    if request.method == "POST":
+        action = (request.POST.get("action") or "").strip()
+        if action == "mark_all_read":
+            count = mark_notifications_read(request.user)
+            messages.success(request, f"Marked {count} notification(s) as read.")
+        elif action == "mark_one_read":
+            notif_id = (request.POST.get("notification_id") or "").strip()
+            if notif_id:
+                mark_notifications_read(request.user, [notif_id])
+        next_url = (request.POST.get("next") or "/notifications/").strip()
+        if not next_url.startswith("/"):
+            next_url = "/notifications/"
+        return redirect(next_url)
+
+    active_tab = (request.GET.get("tab") or "alerts").strip().lower()
+    if active_tab not in {"alerts", "sms"}:
+        active_tab = "alerts"
+
+    scoped_school = _user_scoped_school(request.user)
+    can_view_sms = (
+        request.user.is_superuser
+        or (getattr(getattr(request.user, "staff_profile", None), "role", "") in {"BURSAR", "HEADTEACHER"})
+        or getattr(request.user, "staff_profile", None) is None
+    )
+    if active_tab == "sms" and not can_view_sms:
+        active_tab = "alerts"
+
+    visible_qs = visible_notifications_for_user(request.user).select_related("school")
+    unread_ids = set(
+        unread_notifications_for_user(request.user).values_list("pk", flat=True)[:200]
+    )
+    alert_items = list(visible_qs[:60])
+    for item in alert_items:
+        item.is_unread = item.pk in unread_ids
+
+    sms_logs = []
+    if active_tab == "sms" and can_view_sms:
+        sms_qs = SmsDeliveryLog.objects.select_related("school", "student")
+        if scoped_school is not None:
+            sms_qs = sms_qs.filter(school=scoped_school)
+        sms_logs = list(sms_qs[:100])
+
+    return render(
+        request,
+        "wallet/notifications.html",
+        {
+            "scoped_school": scoped_school,
+            "active_tab": active_tab,
+            "alert_items": alert_items,
+            "can_view_sms": can_view_sms,
+            "sms_logs": sms_logs,
+        },
+    )
+
+
+@staff_member_required(login_url="/staff/login/")
+@require_POST
+def mark_notifications_read_api(request):
+    """Marks one or all visible notifications read via AJAX from the topbar bell."""
+    data = _parse_json_body(request) or {}
+    notif_id = (data.get("notification_id") or "").strip()
+    marked = mark_notifications_read(
+        request.user, [notif_id] if notif_id else None
+    )
+    unread = unread_notifications_for_user(request.user).count()
+    return JsonResponse({"marked": marked, "unread_count": unread}, status=200)
+
+
+@staff_member_required(login_url="/staff/login/")
+@require_GET
+@never_cache
+def notifications_unread_api(request):
+    """Lightweight poll endpoint returning unread bell count & latest 6 unread items."""
+    unread_qs = unread_notifications_for_user(request.user)
+    items = [
+        {
+            "id": str(n.pk),
+            "category": n.category,
+            "title": n.title,
+            "body": n.body,
+            "link_url": n.link_url or "/notifications/",
+            "time": timezone.localtime(n.created_at).strftime("%d %b %H:%M"),
+        }
+        for n in unread_qs[:6]
+    ]
+    return JsonResponse({"unread_count": unread_qs.count(), "items": items}, status=200)

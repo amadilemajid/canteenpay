@@ -59,8 +59,52 @@
         <label for="csvFile">Class List CSV File (.csv)</label>
         <input type="file" id="csvFile" name="csv_file" accept=".csv,text/csv" required>
 
-        <button type="submit" class="btn" style="width:100%; margin-top:18px; padding:12px; background:#059669; font-size:1rem;">Upload &amp; Generate PIN Slips</button>
+        <div style="display:flex; gap:10px; flex-wrap:wrap; margin-top:18px;">
+            <button type="submit" name="action" value="preview" class="btn" style="flex:1; padding:12px; background:#2563eb; font-size:0.95rem;">🔍 Preview &amp; Validate CSV</button>
+            <button type="submit" name="action" value="import" class="btn" style="flex:1; padding:12px; background:#059669; font-size:0.95rem;">Upload &amp; Generate PIN Slips</button>
+        </div>
     </form>
+
+    {% if preview_result %}
+    <div style="margin-top:20px; border-top:1px solid var(--input-brd); padding-top:16px;">
+        <h3 style="margin:0 0 8px; font-size:1rem;">CSV Validation Preview ({{ preview_result.valid_count }} valid, {{ preview_result.error_count }} error(s))</h3>
+        <div style="overflow-x:auto; max-height:320px; overflow-y:auto;">
+            <table style="width:100%; border-collapse:collapse; font-size:0.82rem;">
+                <thead>
+                    <tr style="border-bottom:1px solid var(--input-brd); text-align:left;">
+                        <th style="padding:6px;">Line</th>
+                        <th style="padding:6px;">Name</th>
+                        <th style="padding:6px;">Class</th>
+                        <th style="padding:6px;">Parent Phone &amp; Carrier</th>
+                        <th style="padding:6px;">PIN</th>
+                        <th style="padding:6px;">Status</th>
+                    </tr>
+                </thead>
+                <tbody>
+                {% for row in preview_result.rows %}
+                    <tr style="border-bottom:1px solid rgba(148,163,184,0.2);">
+                        <td style="padding:6px;">{{ row.line_no }}</td>
+                        <td style="padding:6px;">{{ row.full_name }}</td>
+                        <td style="padding:6px;">{{ row.class_stream }}</td>
+                        <td style="padding:6px;">{{ row.phone_status }}</td>
+                        <td style="padding:6px;">{{ row.pin_mode }}</td>
+                        <td style="padding:6px; font-weight:700; color:{% if row.status == 'ERROR' %}#dc2626{% elif row.status == 'UPDATE' %}#2563eb{% else %}#059669{% endif %};">
+                            {{ row.status }}{% if row.error %} — {{ row.error }}{% endif %}
+                        </td>
+                    </tr>
+                {% endfor %}
+                </tbody>
+            </table>
+        </div>
+        <form method="post" style="margin-top:12px;">
+            {% csrf_token %}
+            <input type="hidden" name="action" value="import">
+            <input type="hidden" name="school_id" value="{{ preview_school_id }}">
+            <input type="hidden" name="csv_payload" value="{{ preview_csv_payload }}">
+            <button type="submit" class="btn" style="width:100%; padding:12px; background:#059669; font-size:1rem;">✓ Confirm &amp; Import {{ preview_result.valid_count }} Valid Student(s)</button>
+        </form>
+    </div>
+    {% endif %}
 </div>
 </div>
 {% endblock %}

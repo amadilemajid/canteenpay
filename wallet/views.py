@@ -1742,8 +1742,29 @@ def send_school_registration_otp(request):
         if not delivery:
             cache.delete(otp_key)
             cache.delete(cooldown_key)
+            last_fail = (
+                SmsDeliveryLog.objects.filter(
+                    event_type="SCHOOL_OTP", status="FAILED"
+                )
+                .values_list("provider_response", flat=True)
+                .first()
+                or ""
+            )
+            detail_hint = ""
+            low_fail = last_fail.lower()
+            if "proxy" in low_fail or "tunnel connection failed" in low_fail or "403" in low_fail:
+                detail_hint = " Outbound connection to api.sandbox.africastalking.com was blocked by the hosting proxy."
+            elif "401" in low_fail or "authentication" in low_fail or "invalid" in low_fail:
+                detail_hint = f" Gateway response: {last_fail[:160]}"
+            elif last_fail:
+                detail_hint = f" Details: {last_fail[:160]}"
             return JsonResponse(
-                {"error": "Africa's Talking Sandbox could not send the verification SMS. Verify AT_API_KEY and AT Sandbox Simulator."},
+                {
+                    "error": (
+                        "Africa's Talking Sandbox could not send the verification SMS."
+                        f"{detail_hint or ' Verify AT_API_KEY and AT Sandbox Simulator.'}"
+                    )
+                },
                 status=502,
             )
         return JsonResponse(

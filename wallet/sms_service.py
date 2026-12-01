@@ -1,3 +1,4 @@
+import json
 import logging
 from decimal import Decimal
 from django.conf import settings
@@ -320,12 +321,10 @@ def _send_sms(
     if not is_valid_phone(parent_phone):
         return None
     api_key = (getattr(settings, "AT_API_KEY", "") or "").strip()
-    username = (getattr(settings, "AT_USERNAME", "") or "").strip() or "sandbox"
-    mode = (
-        "LOCAL"
-        if not api_key
-        else ("AT_SANDBOX" if username.lower() == "sandbox" else "LIVE")
-    )
+    raw_username = (getattr(settings, "AT_USERNAME", "") or "").strip() or "sandbox"
+    is_sandbox = raw_username.lower() == "sandbox"
+    username = "sandbox" if is_sandbox else raw_username
+    mode = "LOCAL" if not api_key else ("AT_SANDBOX" if is_sandbox else "LIVE")
 
     # Normalize phone to +256XXXXXXXXX
     cleaned = parent_phone.strip().replace(" ", "").replace("-", "")
@@ -354,10 +353,19 @@ def _send_sms(
 
     # Instantiate directly to avoid stale global state from africastalking.initialize()
     sms = SMSService(username, api_key)
-    sender_id = (getattr(settings, "AT_SENDER_ID", "") or "").strip() or None
+    sender_id = (
+        (getattr(settings, "AT_SENDER_ID", "") or "").strip() or None
+        if mode == "LIVE"
+        else None
+    )
 
     try:
         response = sms.send(message, [formatted_phone], sender_id=sender_id)
+        if isinstance(response, str) and response.strip().startswith("{"):
+            try:
+                response = json.loads(response)
+            except json.JSONDecodeError:
+                pass
         recipients = (
             (response or {}).get("SMSMessageData", {}).get("Recipients") or []
             if isinstance(response, dict)

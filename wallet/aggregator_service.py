@@ -1,5 +1,6 @@
 import logging
 import math
+import re
 from datetime import timedelta
 from decimal import Decimal, InvalidOperation
 import requests
@@ -25,6 +26,51 @@ def _flw_v3_base_url() -> str:
     """Normalizes FLW_BASE_URL so Flutterwave v3 endpoints always include /v3 once."""
     base = (getattr(settings, "FLW_BASE_URL", "") or "https://api.flutterwave.com").rstrip("/")
     return base if base.endswith("/v3") else f"{base}/v3"
+
+
+def _flw_headers(secret_key: str) -> dict:
+    """Builds standard Flutterwave API headers with explicit User-Agent & Accept JSON."""
+    return {
+        "Authorization": f"Bearer {secret_key}",
+        "Content-Type": "application/json",
+        "Accept": "application/json",
+        "User-Agent": "CanteenPay-Uganda/1.0 (+https://canteenpay.ug)",
+    }
+
+
+def _parse_flw_response(response) -> dict:
+    """Parses Flutterwave JSON response, converting HTML/Cloudflare blocks into clean diagnostics."""
+    try:
+        return response.json()
+    except (ValueError, requests.exceptions.JSONDecodeError):
+        raw_text = str(getattr(response, "text", "") or "")
+        status_code = getattr(response, "status_code", "?")
+        headers = getattr(response, "headers", {}) or {}
+        cf_ray = headers.get("CF-Ray") or headers.get("cf-ray") or ""
+        title_match = re.search(r"<title[^>]*>(.*?)</title>", raw_text, re.IGNORECASE | re.DOTALL)
+        html_title = " ".join((title_match.group(1) if title_match else "").split())[:120]
+        logger.error(
+            "Flutterwave non-JSON response (HTTP %s, cf_ray=%s, title=%r): %s",
+            status_code,
+            cf_ray or "-",
+            html_title,
+            raw_text[:250],
+        )
+        is_cloudflare = "cloudflare" in raw_text.lower() or "cf-ray" in {k.lower() for k in headers} or bool(cf_ray)
+        if is_cloudflare:
+            ray_note = f", CF-Ray: {cf_ray}" if cf_ray else ""
+            title_note = f" — {html_title}" if html_title else ""
+            return {
+                "status": "error",
+                "message": (
+                    f"Flutterwave Cloudflare WAF blocked the server request "
+                    f"(HTTP {status_code}{title_note}{ray_note})."
+                ),
+            }
+        return {
+            "status": "error",
+            "message": f"Flutterwave gateway returned an unexpected non-JSON response (HTTP {status_code}).",
+        }
 
 
 def initiate_ug_mobile_money_split(
@@ -61,10 +107,7 @@ def initiate_ug_mobile_money_split(
     network = "AIRTEL" if payer_phone.startswith(("25670", "25675", "25674")) else "MTN"
 
     url = f"{_flw_v3_base_url()}/charges?type=mobile_money_uganda"
-    headers = {
-        "Authorization": f"Bearer {secret_key}",
-        "Content-Type": "application/json",
-    }
+    headers = _flw_headers(secret_key)
 
     payload = {
         "tx_ref": tx_ref,
@@ -90,13 +133,7 @@ def initiate_ug_mobile_money_split(
         response = requests.post(url, json=payload, headers=headers, timeout=20)
     except Exception as e:
         return {"status": "error", "message": f"Flutterwave connection error: {str(e)}"}
-    try:
-        return response.json()
-    except requests.exceptions.JSONDecodeError:
-        return {
-            "status": "error",
-            "message": f"Flutterwave returned non-JSON response: {response.text[:200]}"
-        }
+    return _parse_flw_response(response)
 
 
 def verify_flw_transaction_by_ref(tx_ref: str) -> dict:
@@ -105,13 +142,10 @@ def verify_flw_transaction_by_ref(tx_ref: str) -> dict:
     using our WalletTopUp momo_reference_id (tx_ref).
     """
     url = f"{_flw_v3_base_url()}/transactions/verify_by_reference?tx_ref={tx_ref}"
-    headers = {
-        "Authorization": f"Bearer {settings.FLW_SECRET_KEY}",
-        "Content-Type": "application/json",
-    }
+    headers = _flw_headers((getattr(settings, "FLW_SECRET_KEY", "") or "").strip())
     try:
         response = requests.get(url, headers=headers, timeout=20)
-        return response.json()
+        return _parse_flw_response(response)
     except Exception as e:
         return {"status": "error", "message": str(e)}
 

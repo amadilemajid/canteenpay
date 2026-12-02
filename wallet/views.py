@@ -673,17 +673,11 @@ def initiate_parent_topup(request):
             str(flw_res.get("message") or "").strip()
             or str((flw_res.get("data") or {}).get("message") or "").strip()
         )
-        if (
-            gateway_msg
-            and not gateway_msg.startswith("Flutterwave connection error")
-            and not gateway_msg.startswith("Flutterwave returned non-JSON")
-        ):
+        if gateway_msg:
             user_err = f"Payment gateway: {gateway_msg}"
         else:
-            # Surface the raw status/message for diagnosis when no clean message is found
             raw_status = flw_res.get("status", "unknown")
-            raw_msg = str(flw_res)[:300]
-            user_err = f"Payment gateway error ({raw_status}): {raw_msg}"
+            user_err = f"Payment gateway error ({raw_status})."
         return JsonResponse({"error": user_err}, status=502)
 
     except Student.DoesNotExist:

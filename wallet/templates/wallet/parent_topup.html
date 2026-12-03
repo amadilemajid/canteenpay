@@ -489,6 +489,12 @@ function clearSavedStudent() {
     renderSavedStudent();
 }
 
+const CANTEENPAY_CODE_RE = /^[A-Za-z0-9]{1,12}(?:-[A-Za-z0-9]{1,12})*$/;
+function isValidCanteenPayCode(raw) {
+    const c = String(raw || "").trim();
+    return c.length >= 2 && /\d/.test(c) && CANTEENPAY_CODE_RE.test(c);
+}
+
 /* ═══════════════════════════════════════════════════════════════════════
    STUDENT VERIFY
 ════════════════════════════════════════════════════════════════════════ */
@@ -500,8 +506,8 @@ async function verifyStudent() {
 
     if (!regNo) { badge.style.display = "none"; return; }
 
-    // Client-side code format hint
-    if (!/^[A-Za-z]+-\d+$/.test(regNo)) {
+    // Client-side code format hint (supports PREFIX-0001, AR1-0001, STD-2026-001, S001)
+    if (!isValidCanteenPayCode(regNo)) {
         errEl.textContent = "CanteenPay codes look like ARI-0001 (letters, dash, digits).";
         errEl.classList.add("show"); input.classList.add("field-err"); badge.style.display = "none"; return;
     }
@@ -564,7 +570,7 @@ async function submitTopUp() {
     if (!regNo) {
         showToast("Please enter the student's CanteenPay code.", "err"); return;
     }
-    if (!/^[A-Za-z]+-\d+$/.test(regNo)) {
+    if (!isValidCanteenPayCode(regNo)) {
         showToast("CanteenPay codes look like ARI-0001.", "err"); return;
     }
     if (isNaN(amountRaw) || amountRaw <= 0) {

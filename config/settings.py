@@ -35,6 +35,10 @@ ALLOWED_HOSTS = ["amadilemajid10.pythonanywhere.com"]
 
 CSRF_TRUSTED_ORIGINS = ["https://amadilemajid10.pythonanywhere.com"]
 
+if DEBUG:
+    ALLOWED_HOSTS += ["127.0.0.1", "localhost"]
+    CSRF_TRUSTED_ORIGINS += ["http://127.0.0.1:8000", "http://localhost:8000"]
+
 
 # Application definition
 

@@ -3,6 +3,7 @@ import math
 import re
 from datetime import timedelta
 from decimal import Decimal, InvalidOperation
+from urllib.parse import urlparse
 import requests
 from django.conf import settings
 from django.db import transaction
@@ -26,6 +27,18 @@ def _flw_v3_base_url() -> str:
     """Normalizes FLW_BASE_URL so Flutterwave v3 endpoints always include /v3 once."""
     base = (getattr(settings, "FLW_BASE_URL", "") or "https://api.flutterwave.com").rstrip("/")
     return base if base.endswith("/v3") else f"{base}/v3"
+
+
+def _is_public_redirect_url(url: str) -> bool:
+    """True only for non-loopback HTTP(S) URLs; Cloudflare WAF blocks 127.0.0.1/localhost in payloads."""
+    raw = (url or "").strip()
+    if not raw:
+        return False
+    parsed = urlparse(raw)
+    host = (parsed.hostname or "").lower()
+    if parsed.scheme not in {"http", "https"} or not host:
+        return False
+    return host not in {"127.0.0.1", "localhost", "0.0.0.0", "::1"}
 
 
 def _flw_headers(secret_key: str) -> dict:
@@ -126,7 +139,8 @@ def initiate_ug_mobile_money_split(
             }
         ],
     }
-    if redirect_url:
+    # Omit loopback redirect URLs (127.0.0.1 / localhost) so Cloudflare SSRF rules do not 403 local tests
+    if _is_public_redirect_url(redirect_url):
         payload["redirect_url"] = redirect_url
 
     try:

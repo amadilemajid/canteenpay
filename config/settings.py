@@ -31,11 +31,13 @@ SECRET_KEY = os.environ.get(
 DEBUG = os.environ.get("DEBUG", "False") == "True"
 LIVE_PAYMENTS_ENABLED = os.environ.get("LIVE_PAYMENTS_ENABLED", "False") == "True"
 
+_LOCAL_RUNSERVER = len(sys.argv) > 1 and sys.argv[1] == "runserver"
+
 ALLOWED_HOSTS = ["amadilemajid10.pythonanywhere.com"]
 
 CSRF_TRUSTED_ORIGINS = ["https://amadilemajid10.pythonanywhere.com"]
 
-if DEBUG:
+if DEBUG or _LOCAL_RUNSERVER:
     ALLOWED_HOSTS += ["127.0.0.1", "localhost"]
     CSRF_TRUSTED_ORIGINS += ["http://127.0.0.1:8000", "http://localhost:8000"]
 
@@ -176,8 +178,8 @@ FLW_WEBHOOK_HASH = os.environ.get("FLW_WEBHOOK_HASH", "YOUR_SECRET_WEBHOOK_HASH"
 NIRA_API_URL = os.environ.get("NIRA_API_URL", "")
 NIRA_API_KEY = os.environ.get("NIRA_API_KEY", "")
 
-# HTTPS cookie & proxy hardening in production (skipped during manage.py test HTTP client runs)
-if not DEBUG and not (len(sys.argv) > 1 and sys.argv[1] == "test"):
+# HTTPS cookie & proxy hardening in production (skipped during local runserver / test HTTP runs)
+if not DEBUG and not _LOCAL_RUNSERVER and not (len(sys.argv) > 1 and sys.argv[1] == "test"):
     SESSION_COOKIE_SECURE = True
     CSRF_COOKIE_SECURE = True
     SECURE_PROXY_SSL_HEADER = ("HTTP_X_FORWARDED_PROTO", "https")

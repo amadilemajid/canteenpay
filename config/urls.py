@@ -24,6 +24,7 @@ from wallet.views import (
     notifications_unread_api,
     platform_onboarding_page,
     send_school_registration_otp,
+    verify_school_registration_otp,
     verify_school_nin_api,
     canteen_pos_page,
     pos_manifest,
@@ -133,6 +134,7 @@ urlpatterns = [
     # API Endpoints
     path("api/student/lookup/", lookup_student, name="lookup_student"),
     path("api/schools/register/send-otp/", send_school_registration_otp, name="send_school_registration_otp"),
+    path("api/schools/register/verify-otp/", verify_school_registration_otp, name="verify_school_registration_otp"),
     path("api/schools/register/verify-nin/", verify_school_nin_api, name="verify_school_nin_api"),
     path("api/parent/balance/", parent_balance_lookup, name="parent_balance_lookup"),
     path("api/parent/settings/", parent_wallet_settings, name="parent_wallet_settings"),

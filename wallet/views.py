@@ -1669,6 +1669,57 @@ def _school_otp_cache_keys(normalized_phone: str) -> tuple[str, str]:
     return f"school_otp:{normalized_phone}", f"school_otp_cd:{normalized_phone}"
 
 
+def _verify_school_otp_code(normalized_phone: str, otp_code: str, *, consume: bool) -> str | None:
+    """
+    Checks a 6-digit SMS OTP against cache for `normalized_phone`.
+    Returns None when valid, or an error string on failure/lockout.
+    When `consume=True`, deletes the OTP & cooldown cache keys on success.
+    """
+    otp_key, cooldown_key = _school_otp_cache_keys(normalized_phone)
+    otp_record = cache.get(otp_key)
+    if not otp_record:
+        return "Step 4: Please request a 6-digit SMS verification code and enter it below."
+    if otp_record.get("attempts", 0) >= SCHOOL_OTP_MAX_ATTEMPTS:
+        cache.delete(otp_key)
+        return "Step 4: Too many incorrect OTP attempts. Please request a new SMS code."
+    if not (otp_code.isdigit() and len(otp_code) == 6 and check_password(otp_code, otp_record["otp_hash"])):
+        attempts = otp_record.get("attempts", 0) + 1
+        if attempts >= SCHOOL_OTP_MAX_ATTEMPTS:
+            cache.delete(otp_key)
+            return "Step 4: Too many incorrect OTP attempts. Please request a new SMS code."
+        otp_record["attempts"] = attempts
+        cache.set(otp_key, otp_record, timeout=SCHOOL_OTP_TTL_SECONDS)
+        return (
+            f"Step 4: Incorrect 6-digit SMS verification code "
+            f"({SCHOOL_OTP_MAX_ATTEMPTS - attempts} attempt(s) remaining)."
+        )
+    if consume:
+        cache.delete(otp_key)
+        cache.delete(cooldown_key)
+    else:
+        otp_record["verified"] = True
+        cache.set(otp_key, otp_record, timeout=SCHOOL_OTP_TTL_SECONDS)
+    return None
+
+
+@require_POST
+def verify_school_registration_otp(request):
+    """Auto-verifies the 6-digit school onboarding OTP as soon as all 6 digits are entered."""
+    data = _parse_json_body(request) or {}
+    raw_phone = str(data.get("contact_phone", "") or request.POST.get("contact_phone", "")).strip()
+    otp_code = str(data.get("otp_code", "") or request.POST.get("otp_code", "")).strip()
+    normalized_phone, phone_err = _validate_ug_phone(raw_phone)
+    if phone_err:
+        return JsonResponse({"ok": False, "error": phone_err}, status=400)
+    if not (otp_code.isdigit() and len(otp_code) == 6):
+        return JsonResponse({"ok": False, "error": "Enter all 6 digits of your SMS code."}, status=400)
+
+    otp_err = _verify_school_otp_code(normalized_phone, otp_code, consume=False)
+    if otp_err:
+        return JsonResponse({"ok": False, "error": otp_err}, status=400)
+    return JsonResponse({"ok": True, "message": "Phone number verified ✓"}, status=200)
+
+
 @require_POST
 def send_school_registration_otp(request):
     """Sends a 6-digit SMS verification OTP to the school contact phone for KYC Stage 1."""
@@ -1876,32 +1927,12 @@ def school_register_page(request):
                 initial_step = 3
                 form_error = "Step 3: Please accept the CanteenPay Uganda Terms, PDPA Privacy Notice & KYC verification consent."
             else:
-                otp_key, cooldown_key = _school_otp_cache_keys(normalized_phone)
-                otp_record = cache.get(otp_key)
                 otp_code = form_data["otp_code"]
-                if not otp_record:
+                otp_err = _verify_school_otp_code(normalized_phone, otp_code, consume=True)
+                if otp_err:
                     initial_step = 4
-                    form_error = "Step 4: Please request a 6-digit SMS verification code and enter it below."
-                elif otp_record.get("attempts", 0) >= SCHOOL_OTP_MAX_ATTEMPTS:
-                    cache.delete(otp_key)
-                    initial_step = 4
-                    form_error = "Step 4: Too many incorrect OTP attempts. Please request a new SMS code."
-                elif not (otp_code.isdigit() and len(otp_code) == 6 and check_password(otp_code, otp_record["otp_hash"])):
-                    attempts = otp_record.get("attempts", 0) + 1
-                    initial_step = 4
-                    if attempts >= SCHOOL_OTP_MAX_ATTEMPTS:
-                        cache.delete(otp_key)
-                        form_error = "Step 4: Too many incorrect OTP attempts. Please request a new SMS code."
-                    else:
-                        otp_record["attempts"] = attempts
-                        cache.set(otp_key, otp_record, timeout=SCHOOL_OTP_TTL_SECONDS)
-                        form_error = (
-                            f"Step 4: Incorrect 6-digit SMS verification code "
-                            f"({SCHOOL_OTP_MAX_ATTEMPTS - attempts} attempt(s) remaining)."
-                        )
+                    form_error = otp_err
                 else:
-                    cache.delete(otp_key)
-                    cache.delete(cooldown_key)
                     try:
                         approx_num = max(1, int(form_data["approx_students"]))
                     except ValueError:

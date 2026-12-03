@@ -2702,6 +2702,28 @@ class RealWorldValidationAndPlatformPortalTests(TestCase):
             self.assertEqual(b1["network"], "MTN")
             self.assertIn("sandbox_otp", b1)
 
+            # Verify Step 4 auto-verify endpoint: rejects 5-digit & wrong 6-digit, accepts valid 6-digit
+            bad_len = self.client.post(
+                "/api/schools/register/verify-otp/",
+                data=json.dumps({"contact_phone": "0772888999", "otp_code": "12345"}),
+                content_type="application/json",
+            )
+            self.assertEqual(bad_len.status_code, 400)
+            bad_code = self.client.post(
+                "/api/schools/register/verify-otp/",
+                data=json.dumps({"contact_phone": "0772888999", "otp_code": "000000"}),
+                content_type="application/json",
+            )
+            self.assertEqual(bad_code.status_code, 400)
+            self.assertIn("2 attempt(s) remaining", bad_code.json()["error"])
+            good_code = self.client.post(
+                "/api/schools/register/verify-otp/",
+                data=json.dumps({"contact_phone": "0772888999", "otp_code": b1["sandbox_otp"]}),
+                content_type="application/json",
+            )
+            self.assertEqual(good_code.status_code, 200)
+            self.assertTrue(good_code.json()["ok"])
+
         # Tier 2: AT Sandbox configured (AT_USERNAME=sandbox + AT_API_KEY set) -> dispatches to AT Sandbox, hides OTP
         with override_settings(
             AT_USERNAME="sandbox",

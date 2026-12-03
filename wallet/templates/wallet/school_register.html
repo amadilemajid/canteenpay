@@ -199,12 +199,13 @@
             </div>
 
             <label for="otp_code">Enter 6-Digit Verification Code</label>
-            <input type="text" id="otp_code" name="otp_code" value="{{ form_data.otp_code|default:'' }}" placeholder="Enter 6-digit code" inputmode="numeric" maxlength="6" autocomplete="one-time-code" required>
+            <input type="text" id="otp_code" name="otp_code" value="{{ form_data.otp_code|default:'' }}" placeholder="Enter all 6 digits (auto-verifies)" inputmode="numeric" maxlength="6" autocomplete="one-time-code" oninput="onOtpTyping()" required>
+            <div id="otpVerifyStatus" class="verify-status"></div>
             <button type="button" id="resendOtpBtn" class="resend-link" onclick="sendRegistrationOtp(true)">Resend SMS code</button>
 
             <div class="step-actions">
                 <button type="button" class="btn-back" onclick="goStep(3)">← Change Phone</button>
-                <button type="button" class="btn-next" onclick="nextFromStep(4)">Next: Review &amp; Submit →</button>
+                <button type="button" class="btn-next" id="step4NextBtn" onclick="nextFromStep(4)">Verify Code &amp; Continue →</button>
             </div>
         </div>
 
@@ -240,6 +241,8 @@ let lastCheckedNin = "";
 let lastNinOk = false;
 let lastNinSummary = "";
 let otpSentForPhone = "";
+let otpVerifiedValue = "";
+let otpVerifyInFlight = false;
 let otpCooldownTimer = null;
 let otpCooldownLeft = 0;
 
@@ -394,6 +397,9 @@ async function sendRegistrationOtp(forceResend = false) {
         const data = await res.json();
         if (res.ok) {
             otpSentForPhone = phone;
+            otpVerifiedValue = "";
+            const verifyEl = document.getElementById("otpVerifyStatus");
+            if (verifyEl) verifyEl.style.display = "none";
             if (data.mode === "SANDBOX" && data.sandbox_otp) {
                 statusEl.style.color = "#92400e";
                 statusEl.textContent = `⚠️ ${data.message}`;
@@ -501,12 +507,82 @@ async function nextFromStep(stepNum) {
         return;
     }
     if (stepNum === 4) {
-        const otp = document.getElementById("otp_code").value.trim();
-        if (!/^\d{6}$/.test(otp)) {
-            showClientError("Step 4: Enter the 6-digit SMS verification code.");
+        const otp = document.getElementById("otp_code").value.replace(/\D/g, "");
+        if (otp.length !== 6) {
+            showClientError(`Step 4: Enter all 6 digits from your SMS (${otp.length}/6 entered).`);
             return;
         }
-        goStep(5);
+        const okOtp = await verifyOtpCode(true);
+        if (okOtp) goStep(5);
+    }
+}
+
+function onOtpTyping() {
+    const input = document.getElementById("otp_code");
+    const verifyEl = document.getElementById("otpVerifyStatus");
+    const digits = input.value.replace(/\D/g, "").slice(0, 6);
+    if (input.value !== digits) input.value = digits;
+    if (digits !== otpVerifiedValue) otpVerifiedValue = "";
+    if (!digits.length) {
+        verifyEl.style.display = "none";
+        return;
+    }
+    if (digits.length < 6) {
+        verifyEl.style.display = "block";
+        verifyEl.style.color = "#d97706";
+        verifyEl.textContent = `ℹ️ ${digits.length}/6 digits entered — enter all 6 digits to verify automatically.`;
+        return;
+    }
+    verifyOtpCode(true);
+}
+
+async function verifyOtpCode(autoAdvance = true) {
+    const otpInput = document.getElementById("otp_code");
+    const phoneInput = document.getElementById("contact_phone");
+    const verifyEl = document.getElementById("otpVerifyStatus");
+    const csrfEl = document.querySelector("[name=csrfmiddlewaretoken]");
+    const otp = otpInput.value.replace(/\D/g, "");
+    const phone = phoneInput.value.trim();
+
+    if (otp.length !== 6) return false;
+    if (otp === otpVerifiedValue) return true;
+    if (otpVerifyInFlight) return false;
+
+    otpVerifyInFlight = true;
+    verifyEl.style.display = "block";
+    verifyEl.style.color = "#2563eb";
+    verifyEl.textContent = "⏳ Verifying 6-digit SMS code…";
+
+    try {
+        const res = await fetch("{% url 'verify_school_registration_otp' %}", {
+            method: "POST",
+            headers: {
+                "Content-Type": "application/json",
+                "X-CSRFToken": csrfEl ? csrfEl.value : "",
+            },
+            body: JSON.stringify({ contact_phone: phone, otp_code: otp }),
+        });
+        const data = await res.json();
+        if (res.ok && data.ok) {
+            otpVerifiedValue = otp;
+            showClientError("");
+            verifyEl.style.color = "#059669";
+            verifyEl.textContent = "✓ Phone number verified! Proceeding to review…";
+            if (autoAdvance && currentStep === 4) {
+                setTimeout(() => { if (currentStep === 4) goStep(5); }, 450);
+            }
+            return true;
+        }
+        otpVerifiedValue = "";
+        verifyEl.style.color = "#dc2626";
+        verifyEl.textContent = `✗ ${data.error || "Incorrect 6-digit SMS code."}`;
+        return false;
+    } catch (_) {
+        verifyEl.style.color = "#dc2626";
+        verifyEl.textContent = "Network error while verifying SMS code.";
+        return false;
+    } finally {
+        otpVerifyInFlight = false;
     }
 }
 

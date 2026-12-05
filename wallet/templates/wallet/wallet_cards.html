@@ -103,7 +103,10 @@
         <div style="display:flex; justify-content:space-between; align-items:center; gap:10px; flex-wrap:wrap; margin-bottom:8px;">
             <h2 style="margin:0;">🪪 Student Directory &amp; Search</h2>
             {% if can_manage %}
-            <a href="{% url 'bursar_import_students' %}" class="btn-sec">📥 Bulk Import CSV</a>
+            <div style="display:flex; gap:8px; flex-wrap:wrap;">
+                <a href="?q={{ query|urlencode }}&amp;stream={{ stream_filter|urlencode }}&amp;status={{ status_filter|urlencode }}&amp;export=csv" class="btn-sec">⬇ Export CSV</a>
+                <a href="{% url 'bursar_import_students' %}" class="btn-sec">📥 Bulk Import CSV</a>
+            </div>
             {% endif %}
         </div>
         <form method="get" class="filter-row">

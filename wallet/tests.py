@@ -3276,5 +3276,46 @@ class NotificationSmsRulesAndOpsTests(TransactionTestCase):
         self.assertTrue(self.bursar_a.check_password("ResetPass2026!"))
         self.assertTrue(AuditLog.objects.filter(action="STAFF_PROFILE_UPDATED", school=self.school_a).exists())
 
+    def test_role_based_login_redirect_nav_polish_and_students_csv_export(self):
+        # 1. Login page links to Onboard School instead of /admin/
+        login_html = self.client.get("/staff/login/").content.decode()
+        self.assertIn("Onboard School", login_html)
+        self.assertNotIn('href="/admin/"', login_html)
+
+        # 2. Role-aware login redirects & password-change-done nav scoping
+        for uname, expected_dest in [
+            ("notif_canteen_a", "/pos/"),
+            ("notif_bursar_a", "/report/daily/"),
+            ("notif_head_a", "/report/daily/"),
+            ("notif_super", "/platform/onboarding/"),
+        ]:
+            self.client.logout()
+            r = self.client.post(
+                "/staff/login/",
+                {"username": uname, "password": "StrongPassword123!"},
+            )
+            self.assertRedirects(r, expected_dest, fetch_redirect_response=False)
+
+        self.client.login(username="notif_canteen_a", password="StrongPassword123!")
+        done_canteen = self.client.get("/staff/password-change/done/").content.decode()
+        self.assertNotIn("Daily Report", done_canteen)
+
+        # 3. Student directory CSV export is scoped and excludes PIN hashes
+        stu_b = Student(school=self.school_b, full_name="Entebbe Hidden Kid", class_stream="S.1")
+        stu_b.set_pin("1234")
+        stu_b.save()
+
+        self.client.login(username="notif_bursar_a", password="StrongPassword123!")
+        csv_res = self.client.get("/report/cards/?export=csv")
+        self.assertEqual(csv_res.status_code, 200)
+        self.assertIn("text/csv", csv_res["Content-Type"])
+        self.assertIn("canteenpay-students-kph.csv", csv_res["Content-Disposition"])
+        body = csv_res.content.decode()
+        self.assertIn("CanteenPay Code,Full Name,Class / Stream", body)
+        self.assertIn(self.student_a.student_reg_no, body)
+        self.assertNotIn("Entebbe Hidden Kid", body)
+        self.assertNotIn("pbkdf2_", body)
+
+
 
 

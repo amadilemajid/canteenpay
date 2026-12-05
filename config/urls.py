@@ -1,6 +1,5 @@
 from django.contrib import admin
 from django.contrib.auth.views import (
-    LoginView,
     LogoutView,
     PasswordChangeDoneView,
     PasswordChangeView,
@@ -11,6 +10,7 @@ from django.contrib.auth.views import (
 )
 from django.urls import path
 from wallet.views import (
+    StaffLoginView,
     parent_topup_page,
     parent_balance_page,
     parent_balance_lookup,
@@ -50,10 +50,7 @@ urlpatterns = [
     # Staff Auth & Password Management
     path(
         "staff/login/",
-        LoginView.as_view(
-            template_name="wallet/staff_login.html",
-            redirect_authenticated_user=True,
-        ),
+        StaffLoginView.as_view(),
         name="staff_login",
     ),
     path(

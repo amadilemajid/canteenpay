@@ -18,6 +18,7 @@ from django.contrib.admin.views.decorators import staff_member_required
 from django.contrib.auth import get_user_model
 from django.contrib.auth.decorators import login_required
 from django.contrib.auth.hashers import check_password, make_password
+from django.contrib.auth.views import LoginView
 from django.core.cache import cache
 from django.core.exceptions import ValidationError
 from django.core.mail import send_mail
@@ -153,6 +154,21 @@ def _can_manage_school_students(user) -> bool:
 def _can_manage_school_settings(user) -> bool:
     """Allows superusers, headteachers, or legacy unscoped staff."""
     return _staff_role(user) in {"SUPERUSER", "HEADTEACHER", ""}
+
+
+class StaffLoginView(LoginView):
+    """Routes each staff role straight to its primary workspace after login."""
+
+    template_name = "wallet/staff_login.html"
+    redirect_authenticated_user = True
+
+    def get_default_redirect_url(self):
+        role = _staff_role(self.request.user)
+        if role == "SUPERUSER":
+            return "/platform/onboarding/"
+        if role in {"BURSAR", "HEADTEACHER"}:
+            return "/report/daily/"
+        return "/pos/"
 
 
 def _parse_optional_ugx(raw_value: str, *, allow_zero: bool = False):
@@ -1288,6 +1304,35 @@ def wallet_cards_page(request):
             | Q(class_stream__icontains=query)
             | Q(parent_phone__icontains=query)
         )
+
+    if (request.GET.get("export") or "").strip().lower() == "csv":
+        buf = io.StringIO()
+        writer = csv.writer(buf)
+        writer.writerow([
+            "CanteenPay Code",
+            "Full Name",
+            "Class / Stream",
+            "School",
+            "Parent Phone",
+            "Daily Spend Limit (UGX)",
+            "Status",
+            "Card Freeze",
+        ])
+        for stu in directory_qs:
+            writer.writerow([
+                stu.student_reg_no,
+                stu.full_name,
+                stu.class_stream,
+                stu.school.name,
+                stu.parent_phone,
+                int(stu.effective_daily_spend_limit()),
+                "Active" if stu.is_active else "Inactive",
+                "Frozen" if stu.parent_frozen else "Active",
+            ])
+        prefix_slug = scoped_school.code_prefix.lower() if scoped_school is not None else "all"
+        res = HttpResponse(buf.getvalue(), content_type="text/csv; charset=utf-8")
+        res["Content-Disposition"] = f'attachment; filename="canteenpay-students-{prefix_slug}.csv"'
+        return res
 
     printable_qs = directory_qs.filter(is_active=True)
     if single_student_pk:

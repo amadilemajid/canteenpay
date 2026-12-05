@@ -1250,10 +1250,10 @@ def _handle_manage_students_post(request, scoped_school):
 
 @staff_member_required(login_url="/staff/login/")
 def wallet_cards_page(request):
+    if not _can_manage_school_students(request.user):
+        return HttpResponse("Forbidden: bursar or headteacher role required.", status=403)
     scoped_school = _user_scoped_school(request.user)
     if request.method == "POST":
-        if not _can_manage_school_students(request.user):
-            return HttpResponse("Forbidden: bursar or headteacher role required.", status=403)
         return _handle_manage_students_post(request, scoped_school)
 
     base_qs = Student.objects.select_related("school").order_by(
@@ -2176,6 +2176,8 @@ def bursar_daily_report(request):
     Respects school scoping when the staff account is bound to a school.
     Supports optional ?from_date=&to_date= for a date-range term reconciliation summary.
     """
+    if not _can_manage_school_students(request.user):
+        return HttpResponse("Forbidden: bursar or headteacher role required.", status=403)
     report_date = _parse_report_date(
         request.GET.get("date") or request.POST.get("report_date")
     )
@@ -2461,6 +2463,8 @@ def bursar_import_students(request):
     In-app bulk CSV student onboarding for bursars without needing Django Admin.
     Respects school scoping when StaffProfile assigns a school.
     """
+    if not _can_manage_school_students(request.user):
+        return HttpResponse("Forbidden: bursar or headteacher role required.", status=403)
     if (request.GET.get("template") or "").strip().lower() == "csv":
         buf = io.StringIO()
         writer = csv.writer(buf)
@@ -2942,6 +2946,55 @@ def school_settings_page(request):
                     messages.success(request, f"Updated access for {profile.user.username}.")
             return redirect(redirect_url)
 
+        if action == "update_staff_profile":
+            profile_id = (request.POST.get("profile_id") or "").strip()
+            profile = (
+                StaffProfile.objects.select_related("user", "school")
+                .filter(pk=profile_id, school=target_school)
+                .first()
+            )
+            if profile is None:
+                messages.error(request, "Staff member not found for this school.")
+            elif profile.user.is_superuser:
+                messages.error(request, "Platform superuser accounts cannot be modified here.")
+            else:
+                first_name = (request.POST.get("first_name") or "").strip()[:80]
+                last_name = (request.POST.get("last_name") or "").strip()[:80]
+                email, email_err = _validate_professional_email(
+                    request.POST.get("email") or "", required=False
+                )
+                new_password = request.POST.get("new_password") or ""
+                if email_err:
+                    messages.error(request, email_err)
+                elif new_password and len(new_password) < 8:
+                    messages.error(request, "New temporary password must be at least 8 characters.")
+                else:
+                    user_obj = profile.user
+                    user_obj.first_name = first_name
+                    user_obj.last_name = last_name
+                    user_obj.email = email
+                    update_fields = ["first_name", "last_name", "email"]
+                    if new_password:
+                        user_obj.set_password(new_password)
+                        update_fields.append("password")
+                    user_obj.save(update_fields=update_fields)
+                    _log_audit(
+                        request,
+                        "STAFF_PROFILE_UPDATED",
+                        school=target_school,
+                        target_ref=user_obj.username,
+                        details=(
+                            f"Updated profile for '{user_obj.username}'"
+                            + (" (password reset)." if new_password else ".")
+                        ),
+                    )
+                    messages.success(
+                        request,
+                        f"Updated details for {user_obj.username}"
+                        + (" and set new temporary password." if new_password else "."),
+                    )
+            return redirect(redirect_url)
+
         if action == "add_menu_item":
             item_name = (request.POST.get("item_name") or "").strip()[:100]
             raw_price = (request.POST.get("default_price") or "").replace(",", "").strip()
@@ -2994,6 +3047,47 @@ def school_settings_page(request):
                     details=f"Menu item '{item.name}' {state} for {target_school.name}.",
                 )
                 messages.success(request, f"Menu item '{item.name}' {state}.")
+            return redirect(redirect_url)
+
+        if action == "edit_menu_item":
+            item_id = (request.POST.get("item_id") or "").strip()
+            item = CanteenMenuItem.objects.filter(pk=item_id, school=target_school).first()
+            item_name = (request.POST.get("item_name") or "").strip()[:100]
+            raw_price = (request.POST.get("default_price") or "").replace(",", "").strip()
+            sort_raw = (request.POST.get("sort_order") or "0").strip()
+            try:
+                sort_order = max(0, int(sort_raw))
+            except ValueError:
+                sort_order = 0
+            price = None
+            price_err = None
+            if raw_price:
+                price, price_err = _parse_optional_ugx(raw_price, allow_zero=False)
+            if item is None:
+                messages.error(request, "Menu item not found.")
+            elif not item_name:
+                messages.error(request, "Item name is required.")
+            elif price_err:
+                messages.error(request, f"Default price: {price_err}")
+            elif (
+                CanteenMenuItem.objects.filter(school=target_school, name__iexact=item_name)
+                .exclude(pk=item.pk)
+                .exists()
+            ):
+                messages.error(request, f"Item '{item_name}' already exists in this school's menu.")
+            else:
+                item.name = item_name
+                item.default_price = price
+                item.sort_order = sort_order
+                item.save(update_fields=["name", "default_price", "sort_order"])
+                _log_audit(
+                    request,
+                    "MENU_ITEM_UPDATED",
+                    school=target_school,
+                    target_ref=target_school.code_prefix,
+                    details=f"Updated menu item '{item_name}' (price={price}, sort={sort_order}) for {target_school.name}.",
+                )
+                messages.success(request, f"Updated menu item '{item_name}'.")
             return redirect(redirect_url)
 
         if action == "delete_menu_item":

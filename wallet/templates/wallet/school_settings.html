@@ -163,7 +163,20 @@
                                 <span class="badge badge-off">Inactive</span>
                             {% endif %}
                         </td>
-                        <td style="display:flex; gap:6px; flex-wrap:wrap;">
+                        <td style="display:flex; gap:6px; flex-wrap:wrap; align-items:flex-start;">
+                            <details style="margin:0;">
+                                <summary class="btn-sm" style="list-style:none; display:inline-block;">✏️ Edit</summary>
+                                <form method="post" style="margin-top:6px; padding:8px; border:1px solid var(--sidebar-brd); border-radius:8px; display:grid; gap:6px; min-width:190px; background:rgba(255,255,255,0.02);">
+                                    {% csrf_token %}
+                                    <input type="hidden" name="action" value="edit_menu_item">
+                                    <input type="hidden" name="school_id" value="{{ target_school.pk }}">
+                                    <input type="hidden" name="item_id" value="{{ item.pk }}">
+                                    <input name="item_name" value="{{ item.name }}" placeholder="Item name" maxlength="100" required style="padding:6px 8px; font-size:0.82rem;">
+                                    <input name="default_price" value="{% if item.default_price %}{{ item.default_price|floatformat:0 }}{% endif %}" placeholder="Price UGX (optional)" inputmode="numeric" style="padding:6px 8px; font-size:0.82rem;">
+                                    <input name="sort_order" type="number" min="0" max="999" value="{{ item.sort_order }}" placeholder="Sort order" style="padding:6px 8px; font-size:0.82rem;">
+                                    <button type="submit" class="btn-sm" style="background:var(--accent); color:#fff; border-color:var(--accent);">Save Changes</button>
+                                </form>
+                            </details>
                             <form method="post" style="margin:0;">
                                 {% csrf_token %}
                                 <input type="hidden" name="action" value="toggle_menu_item">
@@ -265,6 +278,20 @@
                                 </label>
                                 <button type="submit" class="btn-sm">Save</button>
                             </form>
+                            <details style="margin-top:6px;">
+                                <summary style="cursor:pointer; font-size:0.78rem; font-weight:700; color:var(--accent);">✏️ Edit Profile / Reset Password</summary>
+                                <form method="post" style="margin-top:6px; padding:8px; border:1px solid var(--sidebar-brd); border-radius:8px; display:grid; gap:6px; min-width:210px; background:rgba(255,255,255,0.02);">
+                                    {% csrf_token %}
+                                    <input type="hidden" name="action" value="update_staff_profile">
+                                    <input type="hidden" name="school_id" value="{{ target_school.pk }}">
+                                    <input type="hidden" name="profile_id" value="{{ prof.pk }}">
+                                    <input name="first_name" value="{{ prof.user.first_name }}" placeholder="First name" style="padding:6px 8px; font-size:0.82rem;">
+                                    <input name="last_name" value="{{ prof.user.last_name }}" placeholder="Last name" style="padding:6px 8px; font-size:0.82rem;">
+                                    <input name="email" type="email" value="{{ prof.user.email }}" placeholder="Email (optional)" style="padding:6px 8px; font-size:0.82rem;">
+                                    <input name="new_password" type="password" minlength="8" placeholder="New temp password (optional)" style="padding:6px 8px; font-size:0.82rem;">
+                                    <button type="submit" class="btn-sm" style="background:var(--accent); color:#fff; border-color:var(--accent);">Save Profile</button>
+                                </form>
+                            </details>
                         </td>
                     </tr>
                 {% endfor %}

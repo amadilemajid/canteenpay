@@ -3197,4 +3197,84 @@ class NotificationSmsRulesAndOpsTests(TransactionTestCase):
         self.assertIn("PURCHASE", kinds)
         self.assertIn("REFUND", kinds)
 
+    def test_canteen_rbac_blocked_on_bursar_routes_and_settings_edit_features(self):
+        from wallet.models import AuditLog, CanteenMenuItem
+
+        # 1. CANTEEN attendant gets 403 on all bursar GET/POST routes
+        self.client.login(username="notif_canteen_a", password="StrongPassword123!")
+        for path in ("/report/daily/", "/report/import-students/", "/report/cards/"):
+            self.assertEqual(self.client.get(path).status_code, 403, f"Expected 403 GET {path}")
+            self.assertEqual(self.client.post(path, {}).status_code, 403, f"Expected 403 POST {path}")
+
+        # 2. BURSAR gets 200 and sees Bulk Import CSV shortcut inside /report/cards/
+        self.client.login(username="notif_bursar_a", password="StrongPassword123!")
+        cards_res = self.client.get("/report/cards/")
+        self.assertEqual(cards_res.status_code, 200)
+        self.assertIn("/report/import-students/", cards_res.content.decode())
+
+        # 3. HEADTEACHER can edit existing menu items and staff profile/password in /school/settings/
+        self.client.login(username="notif_head_a", password="StrongPassword123!")
+        item = CanteenMenuItem.objects.create(
+            school=self.school_a, name="Mandazi", default_price=Decimal("500.00"), sort_order=1
+        )
+        other_item = CanteenMenuItem.objects.create(
+            school=self.school_a, name="Soda", default_price=Decimal("1500.00"), sort_order=2
+        )
+
+        # Duplicate rename blocked
+        dup_res = self.client.post(
+            "/school/settings/",
+            {
+                "action": "edit_menu_item",
+                "item_id": str(item.pk),
+                "item_name": "soda",
+                "default_price": "700",
+                "sort_order": "3",
+            },
+            follow=True,
+        )
+        self.assertEqual(dup_res.status_code, 200)
+        item.refresh_from_db()
+        self.assertEqual(item.name, "Mandazi")
+
+        # Valid menu edit updates name, price, sort_order & logs audit
+        edit_res = self.client.post(
+            "/school/settings/",
+            {
+                "action": "edit_menu_item",
+                "item_id": str(item.pk),
+                "item_name": "Big Mandazi",
+                "default_price": "1000",
+                "sort_order": "5",
+            },
+        )
+        self.assertEqual(edit_res.status_code, 302)
+        item.refresh_from_db()
+        self.assertEqual(item.name, "Big Mandazi")
+        self.assertEqual(item.default_price, Decimal("1000.00"))
+        self.assertEqual(item.sort_order, 5)
+        self.assertTrue(AuditLog.objects.filter(action="MENU_ITEM_UPDATED", school=self.school_a).exists())
+
+        # Staff profile & temp password reset works
+        bursar_profile = self.bursar_a.staff_profile
+        prof_res = self.client.post(
+            "/school/settings/",
+            {
+                "action": "update_staff_profile",
+                "profile_id": str(bursar_profile.pk),
+                "first_name": "Grace",
+                "last_name": "Kato",
+                "email": "grace.kato@kph.ac.ug",
+                "new_password": "ResetPass2026!",
+            },
+        )
+        self.assertEqual(prof_res.status_code, 302)
+        self.bursar_a.refresh_from_db()
+        self.assertEqual(self.bursar_a.first_name, "Grace")
+        self.assertEqual(self.bursar_a.last_name, "Kato")
+        self.assertEqual(self.bursar_a.email, "grace.kato@kph.ac.ug")
+        self.assertTrue(self.bursar_a.check_password("ResetPass2026!"))
+        self.assertTrue(AuditLog.objects.filter(action="STAFF_PROFILE_UPDATED", school=self.school_a).exists())
+
+
 

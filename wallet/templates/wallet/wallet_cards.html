@@ -100,7 +100,12 @@
     {% endif %}
 
     <section class="manage-panel">
-        <h2>🪪 Student Directory &amp; Search</h2>
+        <div style="display:flex; justify-content:space-between; align-items:center; gap:10px; flex-wrap:wrap; margin-bottom:8px;">
+            <h2 style="margin:0;">🪪 Student Directory &amp; Search</h2>
+            {% if can_manage %}
+            <a href="{% url 'bursar_import_students' %}" class="btn-sec">📥 Bulk Import CSV</a>
+            {% endif %}
+        </div>
         <form method="get" class="filter-row">
             <input name="q" value="{{ query }}" placeholder="Search name, CanteenPay code, class, or parent phone...">
             <select name="stream">
